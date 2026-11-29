@@ -5,29 +5,30 @@ import { useDemoStore } from '../../lib/demo/useDemoStore';
 import { PREVIEW_CONFIG } from '../../config/previewConfig';
 import { PrelaunchAdminTab } from '../../components/prelaunch/PrelaunchAdminTab';
 import { AdminSettlementConsole } from '../../components/settlement/AdminSettlementConsole';
-import { 
-  ShieldAlert, 
-  Settings, 
-  Users, 
-  Coins, 
-  TrendingUp, 
-  Lock, 
-  Unlock, 
-  Sparkles, 
-  Check, 
+import { AdminCustodyTab } from '../../components/admin/AdminCustodyTab';
+import {
+  ShieldAlert,
+  Settings,
+  Users,
+  Coins,
+  TrendingUp,
+  Lock,
+  Unlock,
+  Sparkles,
+  Check,
   AlertTriangle,
   RefreshCcw,
   Sliders
 } from 'lucide-react';
 
 export default function AdminPage() {
-  const { 
-    platformStats, 
-    adminConfig, 
-    updateAdminConfig, 
-    allTransactions, 
-    allCommissions, 
-    resetToDefaults 
+  const {
+    platformStats,
+    adminConfig,
+    updateAdminConfig,
+    allTransactions,
+    allCommissions,
+    resetToDefaults
   } = useDemoStore();
 
   const [isUnlocked, setIsUnlocked] = useState(false);
@@ -44,8 +45,8 @@ export default function AdminPage() {
   const [minSwap, setMinSwap] = useState(adminConfig.minSwapForCommissionUsd);
   const [saveSuccess, setSaveSuccess] = useState(false);
 
-  // Admin Tab State: Pre-Launch Pricing, Trading Bot, Exchange, or Settlements
-  const [adminTab, setAdminTab] = useState<'PRELAUNCH' | 'TRADING_BOT' | 'EXCHANGE' | 'SETTLEMENTS'>('PRELAUNCH');
+  // Admin Tab State: Pre-Launch Pricing, Trading Bot, Exchange, Settlements, or Custody
+  const [adminTab, setAdminTab] = useState<'PRELAUNCH' | 'TRADING_BOT' | 'EXCHANGE' | 'SETTLEMENTS' | 'CUSTODY'>('PRELAUNCH');
   const [botSubscribers, setBotSubscribers] = useState<any[]>([]);
   const [botTrials, setBotTrials] = useState<any[]>([]);
   const [auditLogs, setAuditLogs] = useState<any[]>([]);
@@ -65,7 +66,7 @@ export default function AdminPage() {
             setAdminUser(data.user);
           }
         }
-      } catch {}
+      } catch { }
     };
     verifySession();
   }, []);
@@ -83,7 +84,7 @@ export default function AdminPage() {
         const logsData = await logsRes.json();
         setAuditLogs(logsData.logs || []);
       }
-    } catch {}
+    } catch { }
   };
 
   React.useEffect(() => {
@@ -148,7 +149,7 @@ export default function AdminPage() {
   const handleAdminLogout = async () => {
     try {
       await fetch('/api/auth/logout', { method: 'POST' });
-    } catch {}
+    } catch { }
     setIsUnlocked(false);
     setAdminUser(null);
   };
@@ -280,43 +281,50 @@ export default function AdminPage() {
       <div className="flex items-center gap-3 border-b border-[var(--border-subtle)] pb-2 overflow-x-auto">
         <button
           onClick={() => setAdminTab('PRELAUNCH')}
-          className={`px-4 py-2 rounded-xl text-xs font-bold transition-all shrink-0 cursor-pointer ${
-            adminTab === 'PRELAUNCH'
-              ? 'bg-amber-400 text-black shadow-md'
-              : 'text-secondary hover:text-white bg-[var(--bg-elevated)]'
-          }`}
+          className={`px-4 py-2 rounded-xl text-xs font-bold transition-all shrink-0 cursor-pointer ${adminTab === 'PRELAUNCH'
+            ? 'bg-amber-400 text-black shadow-md'
+            : 'text-secondary hover:text-white bg-[var(--bg-elevated)]'
+            }`}
         >
           🚀 Pre-Launch Pricing &amp; Token Locking
         </button>
-        <button
-          onClick={() => setAdminTab('TRADING_BOT')}
-          className={`px-4 py-2 rounded-xl text-xs font-bold transition-all shrink-0 cursor-pointer ${
-            adminTab === 'TRADING_BOT'
+        {!PREVIEW_CONFIG.hideTradingBot && (
+          <button
+            onClick={() => setAdminTab('TRADING_BOT')}
+            className={`px-4 py-2 rounded-xl text-xs font-bold transition-all shrink-0 cursor-pointer ${adminTab === 'TRADING_BOT'
               ? 'bg-amber-400 text-black shadow-md'
               : 'text-secondary hover:text-white bg-[var(--bg-elevated)]'
-          }`}
-        >
-          🤖 Trading Bot &amp; Subscriptions Backend (Phase 20)
-        </button>
+              }`}
+          >
+            🤖 Trading Bot &amp; Subscriptions Backend (Phase 20)
+          </button>
+        )}
         <button
           onClick={() => setAdminTab('EXCHANGE')}
-          className={`px-4 py-2 rounded-xl text-xs font-bold transition-all shrink-0 cursor-pointer ${
-            adminTab === 'EXCHANGE'
-              ? 'bg-amber-400 text-black shadow-md'
-              : 'text-secondary hover:text-white bg-[var(--bg-elevated)]'
-          }`}
+          className={`px-4 py-2 rounded-xl text-xs font-bold transition-all shrink-0 cursor-pointer ${adminTab === 'EXCHANGE'
+            ? 'bg-amber-400 text-black shadow-md'
+            : 'text-secondary hover:text-white bg-[var(--bg-elevated)]'
+            }`}
         >
           🔄 Exchange &amp; Multi-Tier Referral MLM
         </button>
         <button
           onClick={() => setAdminTab('SETTLEMENTS')}
-          className={`px-4 py-2 rounded-xl text-xs font-bold transition-all shrink-0 cursor-pointer ${
-            adminTab === 'SETTLEMENTS'
-              ? 'bg-amber-400 text-black shadow-md'
-              : 'text-secondary hover:text-white bg-[var(--bg-elevated)]'
-          }`}
+          className={`px-4 py-2 rounded-xl text-xs font-bold transition-all shrink-0 cursor-pointer ${adminTab === 'SETTLEMENTS'
+            ? 'bg-amber-400 text-black shadow-md'
+            : 'text-secondary hover:text-white bg-[var(--bg-elevated)]'
+            }`}
         >
           💼 Manual Settlement &amp; Collateral (Sprint 2)
+        </button>
+        <button
+          onClick={() => setAdminTab('CUSTODY')}
+          className={`px-4 py-2 rounded-xl text-xs font-bold transition-all shrink-0 cursor-pointer ${adminTab === 'CUSTODY'
+            ? 'bg-amber-400 text-black shadow-md'
+            : 'text-secondary hover:text-white bg-[var(--bg-elevated)]'
+            }`}
+        >
+          💳 Custodial Payments &amp; Allocations
         </button>
       </div>
 
@@ -328,7 +336,11 @@ export default function AdminPage() {
         <AdminSettlementConsole />
       )}
 
-      {adminTab === 'TRADING_BOT' && (
+      {adminTab === 'CUSTODY' && (
+        <AdminCustodyTab />
+      )}
+
+      {!PREVIEW_CONFIG.hideTradingBot && adminTab === 'TRADING_BOT' && (
         <div className="space-y-8">
           {/* Bot KPI Highlights */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
@@ -430,11 +442,10 @@ export default function AdminPage() {
                       <td className="py-3 px-4 font-bold text-white">{sub.userId}</td>
                       <td className="py-3 px-4 text-amber-300">{sub.planId}</td>
                       <td className="py-3 px-4">
-                        <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                          sub.status === 'ACTIVE_PAID' || sub.status === 'TRIAL_ACTIVE'
-                            ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
-                            : 'bg-rose-500/20 text-rose-300 border border-rose-500/30'
-                        }`}>
+                        <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${sub.status === 'ACTIVE_PAID' || sub.status === 'TRIAL_ACTIVE'
+                          ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
+                          : 'bg-rose-500/20 text-rose-300 border border-rose-500/30'
+                          }`}>
                           {sub.status}
                         </span>
                       </td>
@@ -507,180 +518,180 @@ export default function AdminPage() {
 
       {adminTab === 'EXCHANGE' && (
         <div className="space-y-8">
-      {/* Protocol KPI Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
-        <div className="p-5 rounded-2xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] space-y-1.5">
-          <span className="text-xs text-secondary font-medium">Total Registered Users</span>
-          <div className="text-2xl font-extrabold text-white">{platformStats.totalDemoUsers}</div>
-          <span className="text-[11px] text-emerald-400">{platformStats.connectedWalletsCount} wallets connected</span>
-        </div>
+          {/* Protocol KPI Cards */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
+            <div className="p-5 rounded-2xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] space-y-1.5">
+              <span className="text-xs text-secondary font-medium">Total Registered Users</span>
+              <div className="text-2xl font-extrabold text-white">{platformStats.totalDemoUsers}</div>
+              <span className="text-[11px] text-emerald-400">{platformStats.connectedWalletsCount} wallets connected</span>
+            </div>
 
-        <div className="p-5 rounded-2xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] space-y-1.5">
-          <span className="text-xs text-secondary font-medium">Total Swaps Executed</span>
-          <div className="text-2xl font-extrabold text-white">{platformStats.totalSwapsCount}</div>
-          <span className="text-[11px] text-blue-300">${platformStats.totalVolumeUsd.toLocaleString()} USD volume</span>
-        </div>
+            <div className="p-5 rounded-2xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] space-y-1.5">
+              <span className="text-xs text-secondary font-medium">Total Swaps Executed</span>
+              <div className="text-2xl font-extrabold text-white">{platformStats.totalSwapsCount}</div>
+              <span className="text-[11px] text-blue-300">${platformStats.totalVolumeUsd.toLocaleString()} USD volume</span>
+            </div>
 
-        <div className="p-5 rounded-2xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] space-y-1.5">
-          <span className="text-xs text-secondary font-medium">Commissions Paid (LIORA)</span>
-          <div className="text-2xl font-extrabold text-[var(--brand-accent)]">
-            {platformStats.totalOxeniqCommissionsPaid.toLocaleString()}
-          </div>
-          <span className="text-[11px] text-secondary">+ ${platformStats.totalUsdtCommissionsPaid.toLocaleString()} USDT</span>
-        </div>
+            <div className="p-5 rounded-2xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] space-y-1.5">
+              <span className="text-xs text-secondary font-medium">Commissions Paid (LIORA)</span>
+              <div className="text-2xl font-extrabold text-[var(--brand-accent)]">
+                {platformStats.totalOxeniqCommissionsPaid.toLocaleString()}
+              </div>
+              <span className="text-[11px] text-secondary">+ ${platformStats.totalUsdtCommissionsPaid.toLocaleString()} USDT</span>
+            </div>
 
-        <div className="p-5 rounded-2xl bg-[var(--bg-elevated)] border border-amber-500/30 space-y-1.5">
-          <span className="text-xs text-secondary font-medium">Pending Commission Liabilities</span>
-          <div className="text-2xl font-extrabold text-amber-300">
-            ${platformStats.pendingCommissionsLiabilityUsd.toLocaleString()}
-          </div>
-          <span className="text-[11px] text-amber-400">Approved, claimable by users</span>
-        </div>
-      </div>
-
-      {/* Commission Rule Configuration */}
-      <div className="p-6 sm:p-7 rounded-3xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] shadow-xl space-y-6">
-        <div className="flex items-center justify-between pb-3 border-b border-[var(--border-subtle)]">
-          <div className="flex items-center gap-2.5">
-            <Sliders className="w-5 h-5 text-[var(--brand-accent)]" />
-            <div>
-              <h2 className="text-base font-bold text-white">Referral Commission Configuration</h2>
-              <p className="text-xs text-secondary">
-                Dynamically adjust tier percentages. Updates apply immediately to all subsequent demo swaps.
-              </p>
+            <div className="p-5 rounded-2xl bg-[var(--bg-elevated)] border border-amber-500/30 space-y-1.5">
+              <span className="text-xs text-secondary font-medium">Pending Commission Liabilities</span>
+              <div className="text-2xl font-extrabold text-amber-300">
+                ${platformStats.pendingCommissionsLiabilityUsd.toLocaleString()}
+              </div>
+              <span className="text-[11px] text-amber-400">Approved, claimable by users</span>
             </div>
           </div>
 
-          {saveSuccess && (
-            <span className="text-xs text-emerald-400 font-bold flex items-center gap-1 animate-fade-in">
+          {/* Commission Rule Configuration */}
+          <div className="p-6 sm:p-7 rounded-3xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] shadow-xl space-y-6">
+            <div className="flex items-center justify-between pb-3 border-b border-[var(--border-subtle)]">
+              <div className="flex items-center gap-2.5">
+                <Sliders className="w-5 h-5 text-[var(--brand-accent)]" />
+                <div>
+                  <h2 className="text-base font-bold text-white">Referral Commission Configuration</h2>
+                  <p className="text-xs text-secondary">
+                    Dynamically adjust tier percentages. Updates apply immediately to all subsequent demo swaps.
+                  </p>
+                </div>
+              </div>
+
+              {saveSuccess && (
+                <span className="text-xs text-emerald-400 font-bold flex items-center gap-1 animate-fade-in">
+                  <Check className="w-4 h-4" />
+                  <span>Rules Updated!</span>
+                </span>
+              )}
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-4 gap-5">
+              {/* Level 1 Rate */}
+              <div className="p-4 rounded-xl bg-[var(--bg-primary)] border border-[var(--border-subtle)] space-y-2">
+                <label className="text-xs font-semibold text-blue-300">Level 1 Commission Rate (%)</label>
+                <input
+                  type="number"
+                  step="0.5"
+                  min="0"
+                  max="50"
+                  value={l1}
+                  onChange={(e) => setL1(parseFloat(e.target.value) || 0)}
+                  className="w-full text-xl font-bold bg-transparent text-white focus:outline-none"
+                />
+                <span className="text-[11px] text-secondary">Direct Upline Share</span>
+              </div>
+
+              {/* Level 2 Rate */}
+              <div className="p-4 rounded-xl bg-[var(--bg-primary)] border border-[var(--border-subtle)] space-y-2">
+                <label className="text-xs font-semibold text-purple-300">Level 2 Commission Rate (%)</label>
+                <input
+                  type="number"
+                  step="0.5"
+                  min="0"
+                  max="50"
+                  value={l2}
+                  onChange={(e) => setL2(parseFloat(e.target.value) || 0)}
+                  className="w-full text-xl font-bold bg-transparent text-white focus:outline-none"
+                />
+                <span className="text-[11px] text-secondary">Second-Degree Upline Share</span>
+              </div>
+
+              {/* Level 3 Rate */}
+              <div className="p-4 rounded-xl bg-[var(--bg-primary)] border border-[var(--border-subtle)] space-y-2">
+                <label className="text-xs font-semibold text-emerald-300">Level 3 Commission Rate (%)</label>
+                <input
+                  type="number"
+                  step="0.5"
+                  min="0"
+                  max="50"
+                  value={l3}
+                  onChange={(e) => setL3(parseFloat(e.target.value) || 0)}
+                  className="w-full text-xl font-bold bg-transparent text-white focus:outline-none"
+                />
+                <span className="text-[11px] text-secondary">Third-Degree Upline Share</span>
+              </div>
+
+              {/* Min Swap Threshold */}
+              <div className="p-4 rounded-xl bg-[var(--bg-primary)] border border-[var(--border-subtle)] space-y-2">
+                <label className="text-xs font-semibold text-amber-300">Min Swap for Commission ($)</label>
+                <input
+                  type="number"
+                  step="1"
+                  min="1"
+                  value={minSwap}
+                  onChange={(e) => setMinSwap(parseFloat(e.target.value) || 0)}
+                  className="w-full text-xl font-bold bg-transparent text-white focus:outline-none"
+                />
+                <span className="text-[11px] text-secondary">Volume Floor</span>
+              </div>
+            </div>
+
+            <button
+              onClick={handleSaveConfig}
+              className="px-6 py-3 rounded-xl btn-metallic text-white font-bold text-xs shadow-md flex items-center gap-2 hover:opacity-95"
+            >
               <Check className="w-4 h-4" />
-              <span>Rules Updated!</span>
-            </span>
-          )}
-        </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-4 gap-5">
-          {/* Level 1 Rate */}
-          <div className="p-4 rounded-xl bg-[var(--bg-primary)] border border-[var(--border-subtle)] space-y-2">
-            <label className="text-xs font-semibold text-blue-300">Level 1 Commission Rate (%)</label>
-            <input
-              type="number"
-              step="0.5"
-              min="0"
-              max="50"
-              value={l1}
-              onChange={(e) => setL1(parseFloat(e.target.value) || 0)}
-              className="w-full text-xl font-bold bg-transparent text-white focus:outline-none"
-            />
-            <span className="text-[11px] text-secondary">Direct Upline Share</span>
+              <span>Save Commission Configuration</span>
+            </button>
           </div>
 
-          {/* Level 2 Rate */}
-          <div className="p-4 rounded-xl bg-[var(--bg-primary)] border border-[var(--border-subtle)] space-y-2">
-            <label className="text-xs font-semibold text-purple-300">Level 2 Commission Rate (%)</label>
-            <input
-              type="number"
-              step="0.5"
-              min="0"
-              max="50"
-              value={l2}
-              onChange={(e) => setL2(parseFloat(e.target.value) || 0)}
-              className="w-full text-xl font-bold bg-transparent text-white focus:outline-none"
-            />
-            <span className="text-[11px] text-secondary">Second-Degree Upline Share</span>
-          </div>
+          {/* Global Activity Ledger */}
+          <div className="rounded-3xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] shadow-xl overflow-hidden p-6 space-y-4">
+            <div className="flex items-center justify-between pb-2 border-b border-[var(--border-subtle)]">
+              <div>
+                <h3 className="text-base font-bold text-white">Global Protocol Ledger</h3>
+                <p className="text-xs text-secondary">Recent swaps and resulting multi-tier commission dispatches</p>
+              </div>
+              <span className="text-xs text-secondary">
+                Total Records: <strong>{allTransactions.length} swaps, {allCommissions.length} commissions</strong>
+              </span>
+            </div>
 
-          {/* Level 3 Rate */}
-          <div className="p-4 rounded-xl bg-[var(--bg-primary)] border border-[var(--border-subtle)] space-y-2">
-            <label className="text-xs font-semibold text-emerald-300">Level 3 Commission Rate (%)</label>
-            <input
-              type="number"
-              step="0.5"
-              min="0"
-              max="50"
-              value={l3}
-              onChange={(e) => setL3(parseFloat(e.target.value) || 0)}
-              className="w-full text-xl font-bold bg-transparent text-white focus:outline-none"
-            />
-            <span className="text-[11px] text-secondary">Third-Degree Upline Share</span>
-          </div>
-
-          {/* Min Swap Threshold */}
-          <div className="p-4 rounded-xl bg-[var(--bg-primary)] border border-[var(--border-subtle)] space-y-2">
-            <label className="text-xs font-semibold text-amber-300">Min Swap for Commission ($)</label>
-            <input
-              type="number"
-              step="1"
-              min="1"
-              value={minSwap}
-              onChange={(e) => setMinSwap(parseFloat(e.target.value) || 0)}
-              className="w-full text-xl font-bold bg-transparent text-white focus:outline-none"
-            />
-            <span className="text-[11px] text-secondary">Volume Floor</span>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-[var(--bg-primary)]/60 text-secondary uppercase font-semibold border-b border-[var(--border-subtle)]">
+                  <tr>
+                    <th className="py-2.5 px-4">Tx ID</th>
+                    <th className="py-2.5 px-4">Swap Route</th>
+                    <th className="py-2.5 px-4">Input Volume</th>
+                    <th className="py-2.5 px-4">Output Delivered</th>
+                    <th className="py-2.5 px-4">Simulated BSC Hash</th>
+                    <th className="py-2.5 px-4 text-right">Status</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[var(--border-subtle)]/30">
+                  {allTransactions.map((tx) => (
+                    <tr key={tx.id} className="hover:bg-[var(--bg-primary)]/40 transition-colors">
+                      <td className="py-3 px-4 font-mono text-secondary">{tx.id}</td>
+                      <td className="py-3 px-4 font-bold text-white">
+                        {tx.fromToken} → {tx.toToken}
+                      </td>
+                      <td className="py-3 px-4 text-slate-300">
+                        {tx.fromAmount} {tx.fromToken}
+                      </td>
+                      <td className="py-3 px-4 text-emerald-400 font-semibold">
+                        {tx.toAmount} {tx.toToken}
+                      </td>
+                      <td className="py-3 px-4 font-mono text-[11px] text-blue-300">
+                        {`${tx.txHash.slice(0, 8)}...${tx.txHash.slice(-6)}`}
+                      </td>
+                      <td className="py-3 px-4 text-right">
+                        <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 font-semibold text-[10px]">
+                          CONFIRMED
+                        </span>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </div>
         </div>
-
-        <button
-          onClick={handleSaveConfig}
-          className="px-6 py-3 rounded-xl btn-metallic text-white font-bold text-xs shadow-md flex items-center gap-2 hover:opacity-95"
-        >
-          <Check className="w-4 h-4" />
-          <span>Save Commission Configuration</span>
-        </button>
-      </div>
-
-      {/* Global Activity Ledger */}
-      <div className="rounded-3xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] shadow-xl overflow-hidden p-6 space-y-4">
-        <div className="flex items-center justify-between pb-2 border-b border-[var(--border-subtle)]">
-          <div>
-            <h3 className="text-base font-bold text-white">Global Protocol Ledger</h3>
-            <p className="text-xs text-secondary">Recent swaps and resulting multi-tier commission dispatches</p>
-          </div>
-          <span className="text-xs text-secondary">
-            Total Records: <strong>{allTransactions.length} swaps, {allCommissions.length} commissions</strong>
-          </span>
-        </div>
-
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs">
-            <thead className="bg-[var(--bg-primary)]/60 text-secondary uppercase font-semibold border-b border-[var(--border-subtle)]">
-              <tr>
-                <th className="py-2.5 px-4">Tx ID</th>
-                <th className="py-2.5 px-4">Swap Route</th>
-                <th className="py-2.5 px-4">Input Volume</th>
-                <th className="py-2.5 px-4">Output Delivered</th>
-                <th className="py-2.5 px-4">Simulated BSC Hash</th>
-                <th className="py-2.5 px-4 text-right">Status</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-[var(--border-subtle)]/30">
-              {allTransactions.map((tx) => (
-                <tr key={tx.id} className="hover:bg-[var(--bg-primary)]/40 transition-colors">
-                  <td className="py-3 px-4 font-mono text-secondary">{tx.id}</td>
-                  <td className="py-3 px-4 font-bold text-white">
-                    {tx.fromToken} → {tx.toToken}
-                  </td>
-                  <td className="py-3 px-4 text-slate-300">
-                    {tx.fromAmount} {tx.fromToken}
-                  </td>
-                  <td className="py-3 px-4 text-emerald-400 font-semibold">
-                    {tx.toAmount} {tx.toToken}
-                  </td>
-                  <td className="py-3 px-4 font-mono text-[11px] text-blue-300">
-                    {`${tx.txHash.slice(0, 8)}...${tx.txHash.slice(-6)}`}
-                  </td>
-                  <td className="py-3 px-4 text-right">
-                    <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 font-semibold text-[10px]">
-                      CONFIRMED
-                    </span>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </div>
-      </div>
       )}
     </div>
   );

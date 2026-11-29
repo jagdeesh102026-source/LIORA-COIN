@@ -34,6 +34,7 @@ export default function CrossChainPage() {
             alt="Liora Coin Cross-Chain Architecture"
             width={100}
             height={100}
+            unoptimized
             className="relative object-contain filter drop-shadow-md"
           />
         </div>

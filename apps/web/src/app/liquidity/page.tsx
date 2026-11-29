@@ -6,7 +6,7 @@ import { SecurityTrustSection } from '../../components/exchange/SecurityTrustSec
 export const metadata: Metadata = {
   title: 'Liquidity Management & Pool Administration | LIORA COIN',
   description:
-    'Institutional non-custodial liquidity administration for the LIORA/mUSDT PancakeSwap V2 pool on BNB Smart Chain Testnet.',
+    'Non-custodial liquidity administration for the LIORA token on BNB Smart Chain.',
 };
 
 export default function LiquidityPage() {

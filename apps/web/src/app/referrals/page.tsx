@@ -36,10 +36,10 @@ export default function ReferralsPage() {
     );
   }
 
-  const refCode = activeUser?.referralCode || 'OX-789421';
+  const refCode = activeUser?.referralCode || `LIORA-${activeUser?.id ? String(activeUser.id).slice(0, 6).toUpperCase() : '789421'}`;
   const referralUrl = typeof window !== 'undefined'
     ? `${window.location.origin}/auth?ref=${refCode}`
-    : `https://lioracoin.exchange/auth?ref=${refCode}`;
+    : `https://lioracoin.com/auth?ref=${refCode}`;
 
   const copyUrl = () => {
     navigator.clipboard.writeText(referralUrl);

@@ -483,7 +483,7 @@ export function PrelaunchOfferingCard({
                     <span className="text-white font-bold">${activeQuote.investmentAmountUSD.toFixed(2)} USD</span>
                   </div>
                   <div className="flex justify-between">
-                    <span className="text-secondary">Guaranteed Unit Price:</span>
+                    <span className="text-secondary">Fixed Quote Unit Price:</span>
                     <span className="text-amber-300 font-mono font-bold">${activeQuote.tokenPriceUSD}</span>
                   </div>
                   <div className="flex justify-between">

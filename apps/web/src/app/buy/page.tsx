@@ -248,6 +248,7 @@ export default function BuyPage() {
             alt="Liora Coin Official Brand Emblem"
             width={96}
             height={96}
+            unoptimized
             className="relative object-contain filter drop-shadow-md"
           />
         </div>

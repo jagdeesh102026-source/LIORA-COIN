@@ -44,6 +44,33 @@ export const WalletModal: React.FC<WalletModalProps> = ({ isOpen, onClose }) => 
   const [copied, setCopied] = useState(false);
   const [showMobileGuide, setShowMobileGuide] = useState(false);
 
+  // Disable background scrolling when modal is open and handle Escape key
+  React.useEffect(() => {
+    if (!isOpen) return;
+    const originalOverflow = document.body.style.overflow;
+    const originalPaddingRight = document.body.style.paddingRight;
+    const scrollBarWidth = window.innerWidth - document.documentElement.clientWidth;
+
+    document.body.style.overflow = 'hidden';
+    if (scrollBarWidth > 0) {
+      document.body.style.paddingRight = `${scrollBarWidth}px`;
+    }
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (clearError) clearError();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+
+    return () => {
+      document.body.style.overflow = originalOverflow;
+      document.body.style.paddingRight = originalPaddingRight;
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [isOpen, onClose, clearError]);
+
   if (!isOpen) return null;
 
   const handleConnectProvider = async (providerDetail?: EIP6963ProviderDetail) => {
@@ -74,35 +101,35 @@ export const WalletModal: React.FC<WalletModalProps> = ({ isOpen, onClose }) => 
 
   return (
     <div 
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md animate-fadeIn"
+      className="fixed inset-0 z-50 flex items-center justify-center p-2.5 sm:p-4 bg-black/80 backdrop-blur-md animate-fadeIn"
       onClick={handleClose}
       role="presentation"
     >
       <div 
-        className="relative w-full max-w-lg p-6 glass-panel-elevated border border-[var(--border-accent)] shadow-2xl overflow-hidden rounded-2xl max-h-[90vh] flex flex-col"
+        className="relative w-full max-w-[480px] p-4 sm:p-6 glass-panel-elevated border border-[var(--border-accent)] shadow-2xl rounded-2xl max-h-[calc(100dvh-1.5rem)] sm:max-h-[88dvh] flex flex-col my-auto overflow-hidden"
         role="dialog"
         aria-modal="true"
         aria-labelledby="modal-title"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Modal Header */}
-        <div className="flex items-center justify-between pb-4 border-b border-[var(--border-subtle)] shrink-0">
-          <div className="flex items-center gap-2.5">
-            <div className="p-2 rounded-lg bg-[var(--brand-accent)]/10 border border-[var(--brand-accent)]/30 text-[var(--brand-accent)]">
-              <ShieldCheck className="w-5 h-5" />
+        <div className="flex items-center justify-between pb-3 sm:pb-4 border-b border-[var(--border-subtle)] shrink-0 gap-2">
+          <div className="flex items-center gap-2 sm:gap-2.5 min-w-0">
+            <div className="p-1.5 sm:p-2 rounded-lg bg-[var(--brand-accent)]/10 border border-[var(--brand-accent)]/30 text-[var(--brand-accent)] shrink-0">
+              <ShieldCheck className="w-4 h-4 sm:w-5 sm:h-5" />
             </div>
-            <div>
-              <h3 id="modal-title" className="text-lg font-bold text-white tracking-wide">
+            <div className="min-w-0">
+              <h3 id="modal-title" className="text-base sm:text-lg font-bold text-white tracking-wide truncate">
                 {isConnected ? 'Connected Wallet' : 'Connect Web3 Wallet'}
               </h3>
-              <p className="text-[11px] text-secondary">
+              <p className="text-[10px] sm:text-[11px] text-secondary truncate">
                 BNB Smart Chain (BEP-20) Exclusive
               </p>
             </div>
           </div>
           <button
             onClick={handleClose}
-            className="p-1.5 rounded-lg text-secondary hover:text-white hover:bg-[var(--border-subtle)] transition-colors"
+            className="p-1.5 sm:p-2 rounded-lg text-secondary hover:text-white hover:bg-[var(--border-subtle)] transition-colors shrink-0 flex items-center justify-center"
             aria-label="Close modal"
           >
             <X className="w-5 h-5" />
@@ -110,7 +137,7 @@ export const WalletModal: React.FC<WalletModalProps> = ({ isOpen, onClose }) => 
         </div>
 
         {/* Modal Body */}
-        <div className="py-4 space-y-4 overflow-y-auto flex-1 pr-1">
+        <div className="py-3 sm:py-4 space-y-3 sm:space-y-4 overflow-y-auto overscroll-contain flex-1 pr-1">
           {/* Error Banner */}
           {error && (
             <div className="p-3 text-xs rounded-xl bg-red-950/40 border border-red-500/40 text-red-200 flex items-start justify-between gap-2 animate-fadeIn">
@@ -238,9 +265,9 @@ export const WalletModal: React.FC<WalletModalProps> = ({ isOpen, onClose }) => 
                       key={detail.info.uuid || detail.info.rdns}
                       onClick={() => handleConnectProvider(detail)}
                       disabled={isConnecting}
-                      className="w-full flex items-center justify-between p-3.5 rounded-xl border border-[var(--border-prominent)] bg-[var(--bg-elevated)] hover:border-[var(--brand-accent)] hover:bg-[var(--bg-glass-hover)] transition-all group cursor-pointer"
+                      className="w-full flex items-center justify-between p-3 sm:p-3.5 rounded-xl border border-[var(--border-prominent)] bg-[var(--bg-elevated)] hover:border-[var(--brand-accent)] hover:bg-[var(--bg-glass-hover)] transition-all group cursor-pointer gap-2"
                     >
-                      <div className="flex items-center gap-3">
+                      <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 flex-1">
                         <div className="w-8 h-8 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-subtle)] p-1 flex items-center justify-center shrink-0 overflow-hidden">
                           {detail.info.icon ? (
                             <img
@@ -252,14 +279,14 @@ export const WalletModal: React.FC<WalletModalProps> = ({ isOpen, onClose }) => 
                             <Globe className="w-4 h-4 text-secondary" />
                           )}
                         </div>
-                        <div className="text-left">
-                          <div className="text-sm font-semibold text-white group-hover:text-[var(--brand-accent)] transition-colors">
+                        <div className="text-left min-w-0 flex-1">
+                          <div className="text-sm font-semibold text-white group-hover:text-[var(--brand-accent)] transition-colors truncate">
                             {detail.info.name}
                           </div>
-                          <div className="text-[11px] text-muted font-mono">{detail.info.rdns}</div>
+                          <div className="text-[10px] sm:text-[11px] text-muted font-mono truncate">{detail.info.rdns}</div>
                         </div>
                       </div>
-                      <ChevronRight className="w-4 h-4 text-muted group-hover:text-white transition-colors" />
+                      <ChevronRight className="w-4 h-4 text-muted group-hover:text-white transition-colors shrink-0" />
                     </button>
                   ))}
                 </div>
@@ -275,22 +302,22 @@ export const WalletModal: React.FC<WalletModalProps> = ({ isOpen, onClose }) => 
                 <button
                   onClick={() => handleConnectProvider()}
                   disabled={isConnecting}
-                  className="w-full flex items-center justify-between p-3.5 rounded-xl border border-[var(--border-prominent)] bg-[var(--bg-elevated)] hover:border-[var(--brand-accent)] hover:bg-[var(--bg-glass-hover)] transition-all group cursor-pointer"
+                  className="w-full flex items-center justify-between p-3 sm:p-3.5 rounded-xl border border-[var(--border-prominent)] bg-[var(--bg-elevated)] hover:border-[var(--brand-accent)] hover:bg-[var(--bg-glass-hover)] transition-all group cursor-pointer gap-2"
                 >
-                  <div className="flex items-center gap-3">
-                    <div className="w-8 h-8 rounded-lg bg-amber-500/20 border border-amber-500/30 flex items-center justify-center text-sm font-bold text-amber-400">
+                  <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 flex-1">
+                    <div className="w-8 h-8 rounded-lg bg-amber-500/20 border border-amber-500/30 flex items-center justify-center text-sm font-bold text-amber-400 shrink-0">
                       ⚡
                     </div>
-                    <div className="text-left">
-                      <div className="text-sm font-semibold text-white group-hover:text-[var(--brand-accent)] transition-colors">
+                    <div className="text-left min-w-0 flex-1">
+                      <div className="text-sm font-semibold text-white group-hover:text-[var(--brand-accent)] transition-colors truncate">
                         Default Injected Wallet
                       </div>
-                      <div className="text-xs text-secondary">
+                      <div className="text-[11px] sm:text-xs text-secondary truncate">
                         MetaMask, Rabby, Trust Wallet, Brave, Coinbase
                       </div>
                     </div>
                   </div>
-                  <span className="text-xs text-[var(--brand-accent)] font-medium">
+                  <span className="text-xs text-[var(--brand-accent)] font-medium shrink-0 ml-1">
                     {isConnecting ? 'Connecting...' : 'Connect'}
                   </span>
                 </button>

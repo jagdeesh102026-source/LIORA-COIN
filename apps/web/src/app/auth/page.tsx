@@ -43,15 +43,46 @@ export default function AuthPage() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [walletSigning, setWalletSigning] = useState(false);
 
-  // On client mount: clear any stale active demo session and inspect URL search params
+  // On client mount: check if active server session already exists. If so, redirect to dashboard.
   useEffect(() => {
-    demoStore.logout();
-    if (typeof window !== 'undefined') {
-      const params = new URLSearchParams(window.location.search);
-      const ref = params.get('ref');
-      if (ref) setRegSponsor(ref);
+    let isMounted = true;
+    async function checkExistingSession() {
+      try {
+        const res = await fetch('/api/auth/session', { credentials: 'include' });
+        if (res.ok) {
+          const data = await res.json();
+          if (data.authenticated && data.user && isMounted) {
+            demoStore.setActiveUser({
+              id: data.user.id,
+              username: data.user.username,
+              displayName: data.user.username,
+              email: data.user.email || '',
+              referralCode: `LIORA-${String(data.user.id).slice(0, 6).toUpperCase()}`,
+              sponsorCode: null,
+              walletAddress: data.wallets?.[0]?.address || null,
+              isWalletVerified: Boolean(data.wallets?.length),
+              registeredAt: new Date().toISOString(),
+              kycTier: 'TIER_1_DEMO',
+              role: data.user.role === 'ADMIN' ? 'ADMIN' : 'USER',
+            });
+            router.push('/dashboard');
+            return;
+          }
+        }
+      } catch {}
+
+      if (typeof window !== 'undefined') {
+        const params = new URLSearchParams(window.location.search);
+        const ref = params.get('ref');
+        if (ref && isMounted) setRegSponsor(ref);
+      }
     }
-  }, []);
+
+    checkExistingSession();
+    return () => {
+      isMounted = false;
+    };
+  }, [router]);
 
   const handleLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault();

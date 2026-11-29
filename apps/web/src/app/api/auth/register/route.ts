@@ -124,6 +124,18 @@ export async function POST(req: NextRequest) {
 
     return response;
   } catch (err: any) {
+    if (err.code === 'P2002') {
+      return NextResponse.json(
+        { success: false, error: 'An account with this username or email already exists.' },
+        { status: 409 }
+      );
+    }
+    if (err.name?.includes('Prisma') || err.message?.includes('database') || err.message?.includes('connect') || err.code?.startsWith('P')) {
+      return NextResponse.json(
+        { success: false, error: 'Our authentication service is temporarily unavailable. Please try again shortly.' },
+        { status: 503 }
+      );
+    }
     return NextResponse.json(
       { success: false, error: err.message || 'Internal server error during registration.' },
       { status: 500 }

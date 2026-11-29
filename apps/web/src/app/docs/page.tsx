@@ -61,6 +61,7 @@ function DocsContent() {
             alt="Liora Coin Official Documentation"
             width={100}
             height={100}
+            unoptimized
             className="relative object-contain filter drop-shadow-md"
           />
         </div>

@@ -1,7 +1,7 @@
 const path = require('path');
 const { Pool } = require(path.resolve(__dirname, '../apps/web/node_modules/pg'));
 const pool = new Pool({
-  connectionString: process.env.DATABASE_URL || 'postgresql://liora_app:Admin@123@localhost:5432/liora_dev?schema=public'
+  connectionString: process.env.DATABASE_URL
 });
 
 async function migrate() {

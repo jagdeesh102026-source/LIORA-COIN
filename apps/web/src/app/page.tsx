@@ -7,12 +7,12 @@ import { Badge } from '../components/Badge';
 import { Card } from '../components/Card';
 import { ROADMAP_DATA } from '../config/roadmapData';
 import { useWeb3Wallet } from '../hooks/useWeb3Wallet';
-import { 
-  ArrowRight, 
-  ShieldCheck, 
-  Layers, 
-  ExternalLink, 
-  CheckCircle2, 
+import {
+  ArrowRight,
+  ShieldCheck,
+  Layers,
+  ExternalLink,
+  CheckCircle2,
   Lock,
   Globe2,
   Zap,
@@ -50,7 +50,7 @@ export default function HomePage() {
         {/* Official Emblem Hero Showcase */}
         <div className="relative mb-8 flex items-center justify-center">
           {/* Ambient Multi-Layer Glow */}
-          <div 
+          <div
             className="absolute rounded-full filter blur-2xl opacity-45 pointer-events-none"
             style={{
               width: 260,
@@ -66,6 +66,7 @@ export default function HomePage() {
               width={200}
               height={200}
               priority
+              unoptimized
               className="object-contain"
             />
           </div>
@@ -97,8 +98,8 @@ export default function HomePage() {
 
         {/* Subtitle */}
         <p className="text-base sm:text-xl text-secondary max-w-2xl mx-auto leading-relaxed mb-10">
-          LIORA is an institutional-grade utility cryptocurrency on BNB Smart Chain, engineered with verified
-          OpenZeppelin v5 UUPS upgradeable smart contracts, restricted reserve vault governance, and forward-compatible cross-chain protocols.
+          LIORA is a decentralized utility cryptocurrency on BNB Smart Chain, engineered with verified
+          OpenZeppelin v5 UUPS upgradeable smart contracts, restricted reserve vault governance, and forward-compatible protocol standards.
         </p>
 
         {/* CTAs */}
@@ -132,7 +133,7 @@ export default function HomePage() {
           <h2 className="text-xs uppercase font-bold tracking-[0.2em] text-[var(--brand-accent)]">Core Protocol Foundation</h2>
           <h3 className="text-3xl sm:text-4xl font-bold text-white">Engineered for Transparency &amp; Rigor</h3>
           <p className="text-secondary text-sm">
-            Audited cryptographic mechanisms delivering mathematical supply preservation, automated market maker compatibility, and institutional security controls.
+            Cryptographic mechanisms delivering mathematical supply preservation, automated market maker compatibility, and decentralized protocol governance.
           </p>
         </div>
 
@@ -143,7 +144,7 @@ export default function HomePage() {
             </div>
             <h4 className="text-xl font-bold text-white">100 Billion Fixed Cap</h4>
             <p className="text-secondary text-sm leading-relaxed">
-              Supply is mathematically capped at initialization. Zero arbitrary mint functions, zero inflation backdoors. 
+              Supply is mathematically capped at initialization. Zero arbitrary mint functions, zero inflation backdoors.
               Deflationary token burning is enabled on-chain for all token holders.
             </p>
             <div className="pt-2 text-xs font-mono text-[var(--brand-accent)] flex items-center gap-1.5">
@@ -158,7 +159,7 @@ export default function HomePage() {
             </div>
             <h4 className="text-xl font-bold text-white">48-Hour Timelock Controller</h4>
             <p className="text-secondary text-sm leading-relaxed">
-              All contract logic upgrades and administrative adjustments are gated behind an immutable 48-hour timelock controller 
+              All contract logic upgrades and administrative adjustments are gated behind an immutable 48-hour timelock controller
               governed exclusively by multi-signature governance.
             </p>
             <div className="pt-2 text-xs font-mono text-blue-400 flex items-center gap-1.5">
@@ -173,8 +174,8 @@ export default function HomePage() {
             </div>
             <h4 className="text-xl font-bold text-white">Restricted Reserve Governance</h4>
             <p className="text-secondary text-sm leading-relaxed">
-              99 Billion LIORA tokens are locked in the audited Reserve Vault contract. 1 Billion LIORA operates the initial ecosystem treasury, 
-              preventing market flooding and preserving long-term stability.
+              99 Billion LIORA tokens are locked in the time-locked Reserve Vault contract. 1 Billion LIORA operates the initial ecosystem treasury,
+              preventing uncoordinated market releases and preserving protocol predictability.
             </p>
             <div className="pt-2 text-xs font-mono text-emerald-400 flex items-center gap-1.5">
               <CheckCircle2 className="w-4 h-4" />
@@ -194,7 +195,7 @@ export default function HomePage() {
             </div>
             <h3 className="text-3xl sm:text-4xl font-bold text-white">BNB Smart Chain Genesis Infrastructure</h3>
             <p className="text-sm text-secondary leading-relaxed">
-              BNB Smart Chain delivers high throughput, rapid block finality (~3 seconds), and fractional gas fees. 
+              BNB Smart Chain delivers high throughput, rapid block finality (~3 seconds), and fractional gas fees.
               LIORA smart contracts are deployed and verified on BSC Mainnet conforming strictly to BEP-20 / ERC-20 standards.
             </p>
 
@@ -244,7 +245,7 @@ export default function HomePage() {
                 </div>
                 <div className="flex justify-between py-1.5 border-b border-[var(--border-subtle)]">
                   <span className="text-secondary">Target Chain ID</span>
-                  <span className="font-mono text-white">BSC Mainnet (56) / Testnet (97)</span>
+                  <span className="font-mono text-white">BNB Smart Chain Mainnet (Chain ID 56)</span>
                 </div>
                 <div className="flex justify-between py-1.5 border-b border-[var(--border-subtle)]">
                   <span className="text-secondary">Contract Status</span>
@@ -305,10 +306,10 @@ export default function HomePage() {
 
       {/* 5. CALL TO ACTION & DOCUMENTATION PORTAL */}
       <section className="p-8 sm:p-12 rounded-3xl border border-[var(--border-prominent)] bg-gradient-to-r from-[#111A2E] via-[#0E1726] to-[#0A101D] text-center space-y-6 shadow-xl">
-        <h3 className="text-2xl sm:text-3xl font-bold text-white">Institutional Web3 Engineering</h3>
+        <h3 className="text-2xl sm:text-3xl font-bold text-white">Decentralized Protocol Architecture</h3>
         <p className="text-sm text-secondary max-w-xl mx-auto">
-          Review our comprehensive protocol documentation, smart contract verification artifacts on BscScan, 
-          and audited multi-sig timelock governance specifications.
+          Review our comprehensive protocol documentation, smart contract verification artifacts on BscScan,
+          and multi-sig timelock governance specifications.
         </p>
         <div className="flex flex-wrap items-center justify-center gap-4 pt-2">
           <Link href="/docs" className="btn-metallic px-6 py-3 rounded-xl text-sm font-semibold">

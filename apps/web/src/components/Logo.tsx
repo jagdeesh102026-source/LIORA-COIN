@@ -1,4 +1,4 @@
-﻿'use client';
+'use client';
 
 import React from 'react';
 import Link from 'next/link';
@@ -50,6 +50,7 @@ export const Logo: React.FC<LogoProps> = ({
           width={dim.width}
           height={dim.height}
           priority={size === 'md' || size === 'hero' || size === 'lg'}
+          unoptimized
           className="relative object-contain transition-transform duration-300 group-hover:scale-105"
         />
       </div>

@@ -147,6 +147,7 @@ export default function TokenPage() {
             alt="LIORA Official Token Logo"
             width={110}
             height={110}
+            unoptimized
             className="relative object-contain filter drop-shadow-md"
           />
         </div>

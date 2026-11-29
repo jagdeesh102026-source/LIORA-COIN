@@ -22,13 +22,13 @@ function isLocalEnvironment(): boolean {
 }
 
 export const PREVIEW_CONFIG = {
-  // Master toggle: Always true in Phase 1 to inform users that contracts are verified on Mainnet in read-only mode
-  isPreviewMode: true,
+  // Master preview banner toggle: disabled in production website to remove preview banner
+  isPreviewMode: false,
 
   // Security & Confidentiality Policies
   disableLiveTrading: true,
   disableOnChainPurchases: true,
-  hideTradingBot: false,
+  hideTradingBot: true,
   hideTradingBotSignals: true,
   lockAdminConsole: false,
 
