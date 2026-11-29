@@ -4,20 +4,21 @@ import React from 'react';
 import Link from 'next/link';
 import Image from 'next/image';
 import { MobniqExchangeCard } from '../../components/exchange/MobniqExchangeCard';
+import { LiveMarketChart } from '../../components/exchange/LiveMarketChart';
 import { MarketTicker } from '../../components/exchange/MarketTicker';
 import { SecurityTrustSection } from '../../components/exchange/SecurityTrustSection';
 import { FaqSection } from '../../components/exchange/FaqSection';
 import { useWeb3Wallet } from '../../hooks/useWeb3Wallet';
-import { 
-  ArrowRight, 
-  ShieldCheck, 
-  Layers, 
-  Repeat, 
-  ExternalLink, 
-  CheckCircle2, 
-  Lock, 
-  Zap, 
-  Users, 
+import {
+  ArrowRight,
+  ShieldCheck,
+  Layers,
+  Repeat,
+  ExternalLink,
+  CheckCircle2,
+  Lock,
+  Zap,
+  Users,
   Sparkles,
   Award
 } from 'lucide-react';
@@ -152,7 +153,12 @@ export default function ExchangeLandingPage() {
         </div>
       </section>
 
-      {/* 2. MARKET TICKER CAROUSEL */}
+      {/* 2. LIVE MARKET DEPTH & PRICE ACTION GRAPH */}
+      <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+        <LiveMarketChart />
+      </section>
+
+      {/* 3. MARKET TICKER CAROUSEL */}
       <MarketTicker />
 
       {/* 3. HOW IT WORKS (3-Step Guide) */}

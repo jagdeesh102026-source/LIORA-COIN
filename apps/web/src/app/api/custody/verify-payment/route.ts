@@ -4,6 +4,11 @@ import { CustodialAllocationLedger } from '@/lib/custody/custodialAllocationLedg
 import { requireSettlementAdmin } from '@/lib/server/settlement/settlementAuth';
 import { SettlementPersistentStore } from '@/lib/server/settlement/settlementPersistentStore';
 import { validateCsrfProtection } from '@/lib/server/adminAuth';
+import {
+  isFinancialExecutionPermitted,
+  financialExecutionLockedResponse,
+  sanitizeFinancialApiError,
+} from '@/lib/server/financialControls';
 
 export const dynamic = 'force-dynamic';
 
@@ -25,20 +30,6 @@ export async function POST(req: NextRequest) {
     const csrfCheck = validateCsrfProtection(req);
     if (!csrfCheck.valid) {
       return NextResponse.json({ success: false, error: 'CSRF_REJECTED', message: csrfCheck.reason }, { status: 403 });
-    }
-
-    if (process.env.NODE_ENV === 'production' || process.env.OXENIQ_ENV === 'production') {
-      return NextResponse.json(
-        { success: false, error: 'CUSTODY_MUTATION_DISABLED', message: 'Custodial payment verification is disabled in production.' },
-        { status: 403 }
-      );
-    }
-
-    const chainIdHeader = req.headers.get('x-chain-id');
-    const chainId = chainIdHeader ? parseInt(chainIdHeader, 10) : undefined;
-    const sandboxCheck = SettlementPersistentStore.enforceSandboxRestrictions({ chainId });
-    if (!sandboxCheck.permitted) {
-      return NextResponse.json({ success: false, error: sandboxCheck.error }, { status: 400 });
     }
 
     // Role-based authorization: Strictly requires administrator
@@ -76,6 +67,10 @@ export async function POST(req: NextRequest) {
       });
     }
 
+    if (!isFinancialExecutionPermitted('MANUAL_PAYMENT_APPROVAL')) {
+      return financialExecutionLockedResponse('MANUAL_PAYMENT_APPROVAL');
+    }
+
     const result = await CustodialAllocationLedger.verifyManualPayment({
       allocationId: parsed.data.allocationId,
       verifyingAdmin: adminAuth.actorAddress!,
@@ -94,9 +89,7 @@ export async function POST(req: NextRequest) {
       isSandboxSimulation: true,
     });
   } catch (err: any) {
-    return NextResponse.json(
-      { success: false, error: 'SERVER_EXCEPTION', message: err.message },
-      { status: 500 }
-    );
+    const sanitized = sanitizeFinancialApiError(err, 'Payment verification failed.');
+    return NextResponse.json(sanitized.response, { status: sanitized.status });
   }
 }

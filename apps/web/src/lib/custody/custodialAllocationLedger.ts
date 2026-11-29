@@ -26,6 +26,7 @@ import {
 } from '../settlement/paymentReferenceRegistry';
 import { AUTHORIZED_TREASURY_WALLET } from '../treasury/treasuryAccountingEngine';
 import { prisma } from '../server/prisma';
+import { verifyTreasurySolvency } from '../server/financialControls';
 
 export type CustodialAllocationStatus =
   | 'PENDING_PAYMENT_VERIFICATION'
@@ -164,33 +165,11 @@ export class CustodialAllocationLedger {
       if (snapshot) {
         this.cachedHoldingsBaseUnits = toSafeBigInt(snapshot.totalOnChainHoldingsBaseUnits);
       } else {
-        // Compute initial snapshot
-        let initialReserved = 0n;
-        for (const record of this.cachedAllocations.values()) {
-          if (
-            record.status === 'ACTIVE_CUSTODIAL_ALLOCATION' ||
-            record.status === 'MATURED_AWAITING_PAYOUT' ||
-            record.status === 'PAYMENT_DISPATCHED' ||
-            record.status === 'PAYMENT_INDEPENDENTLY_VERIFIED'
-          ) {
-            initialReserved += toSafeBigInt(record.allocatedTokensBaseUnits);
-          }
-        }
-        const free = this.INITIAL_MINTED_SUPPLY_BASE_UNITS - initialReserved;
-        await prisma.custodialTreasurySnapshot.upsert({
-          where: { treasuryAddress: AUTHORIZED_TREASURY_WALLET.toLowerCase() },
-          create: {
-            treasuryAddress: AUTHORIZED_TREASURY_WALLET.toLowerCase(),
-            totalOnChainHoldingsBaseUnits: this.INITIAL_MINTED_SUPPLY_BASE_UNITS.toString(),
-            reservedCustodialAllocationsBaseUnits: initialReserved.toString(),
-            unrestrictedFreeBaseUnits: free.toString(),
-            isSolvent: free >= 0n,
-          },
-          update: {
-            reservedCustodialAllocationsBaseUnits: initialReserved.toString(),
-            unrestrictedFreeBaseUnits: free.toString(),
-          },
-        });
+        // Fail-closed: Never initialize production treasury holdings using simulated supply constants.
+        this.cachedHoldingsBaseUnits = 0n;
+        console.warn(
+          `[CustodialAllocationLedger] Verified treasury snapshot not found for ${AUTHORIZED_TREASURY_WALLET}. Solvency verification will fail-closed until authoritative snapshot is created.`
+        );
       }
 
       this.isInitialized = true;
@@ -307,6 +286,24 @@ export class CustodialAllocationLedger {
           }
         }
 
+        // Check for duplicate payment reference in registry or pending/verified payment records
+        const existingRegistry = await tx.paymentReferenceRegistryEntry.findUnique({
+          where: { canonicalKey },
+        });
+        if (existingRegistry) {
+          throw new Error(`DUPLICATE_PAYMENT_REFERENCE: Payment reference ${params.paymentReference} has already been registered.`);
+        }
+
+        const existingPendingPayment = await tx.custodialPaymentRecord.findFirst({
+          where: {
+            canonicalReferenceKey: canonicalKey,
+            verificationStatus: { in: ['PENDING', 'VERIFIED'] },
+          },
+        });
+        if (existingPendingPayment) {
+          throw new Error(`DUPLICATE_PAYMENT_REFERENCE: Payment reference ${params.paymentReference} is already pending verification or verified.`);
+        }
+
         // Create CustodialAllocation
         const dbAlloc = await tx.custodialAllocation.create({
           data: {
@@ -390,9 +387,14 @@ export class CustodialAllocationLedger {
 
       // Execute ACID transaction in PostgreSQL
       const verifiedRecord = await prisma.$transaction(async (tx) => {
-        // 1. Fetch allocation and verify current state
-        const alloc = await tx.custodialAllocation.findUnique({
-          where: { allocationId: params.allocationId },
+        // 1. Fetch allocation and verify current state (supports either allocationId or paymentReference)
+        const alloc = await tx.custodialAllocation.findFirst({
+          where: {
+            OR: [
+              { allocationId: params.allocationId },
+              { paymentRecord: { paymentReference: params.allocationId } },
+            ],
+          },
           include: { paymentRecord: true },
         });
 
@@ -400,13 +402,15 @@ export class CustodialAllocationLedger {
           throw new Error(`ALLOCATION_NOT_FOUND: Record ${params.allocationId} does not exist.`);
         }
 
+        const targetAllocationId = alloc.allocationId;
+
         if (alloc.status !== 'PENDING_PAYMENT_VERIFICATION') {
           throw new Error(`INVALID_STATE_TRANSITION: Cannot verify payment in status ${alloc.status}.`);
         }
 
         const payment = alloc.paymentRecord;
         if (!payment) {
-          throw new Error(`PAYMENT_RECORD_MISSING: Allocation ${params.allocationId} has no payment record.`);
+          throw new Error(`PAYMENT_RECORD_MISSING: Allocation ${targetAllocationId} has no payment record.`);
         }
 
         // 2. Enforce duplicate payment reference rejection at database level
@@ -414,23 +418,23 @@ export class CustodialAllocationLedger {
           where: {
             canonicalReferenceKey: payment.canonicalReferenceKey,
             verificationStatus: 'VERIFIED',
-            NOT: { allocationId: params.allocationId },
+            NOT: { allocationId: targetAllocationId },
           },
         });
 
         if (existingConfirmed) {
           // Reject allocation and write audit
           await tx.custodialAllocation.update({
-            where: { allocationId: params.allocationId },
+            where: { allocationId: targetAllocationId },
             data: { status: 'REJECTED' },
           });
           await tx.custodialPaymentRecord.update({
-            where: { allocationId: params.allocationId },
+            where: { allocationId: targetAllocationId },
             data: { verificationStatus: 'REJECTED' },
           });
           await tx.custodialLedgerAudit.create({
             data: {
-              allocationId: params.allocationId,
+              allocationId: targetAllocationId,
               actor: cleanAdmin,
               action: 'PAYMENT_VERIFICATION_REJECTED_DUPLICATE',
               details: `Duplicate payment reference rejected: ${payment.paymentReference}.`,
@@ -439,45 +443,36 @@ export class CustodialAllocationLedger {
           throw new Error(`DUPLICATE_PAYMENT_REFERENCE: Reference ${payment.paymentReference} was already verified.`);
         }
 
-        // 3. Reconcile Treasury Balance & Check Solvency
+        // 3. Reconcile Treasury Balance & Check Solvency (Fail-closed)
         const neededTokensBaseUnits = toSafeBigInt(alloc.allocatedTokensBaseUnits);
         const snapshot = await tx.custodialTreasurySnapshot.findUnique({
           where: { treasuryAddress: AUTHORIZED_TREASURY_WALLET.toLowerCase() },
         });
 
-        const currentFreeBaseUnits = snapshot
-          ? toSafeBigInt(snapshot.unrestrictedFreeBaseUnits)
-          : CustodialAllocationLedger.INITIAL_MINTED_SUPPLY_BASE_UNITS;
+        // Validate freshness, chain identity, and unencumbered backing
+        verifyTreasurySolvency(snapshot, neededTokensBaseUnits, AUTHORIZED_TREASURY_WALLET);
 
-        if (neededTokensBaseUnits > currentFreeBaseUnits) {
-          throw new Error(
-            `INSUFFICIENT_TREASURY_TOKENS: Treasury free balance (${currentFreeBaseUnits.toString()}) is insufficient to reserve ${neededTokensBaseUnits.toString()} custodial LIORA.`
-          );
-        }
-
-        const currentReservedBaseUnits = snapshot
-          ? toSafeBigInt(snapshot.reservedCustodialAllocationsBaseUnits)
-          : 0n;
-
+        const currentFreeBaseUnits = toSafeBigInt(snapshot!.unrestrictedFreeBaseUnits);
+        const currentReservedBaseUnits = toSafeBigInt(snapshot!.reservedCustodialAllocationsBaseUnits);
         const newReservedBaseUnits = currentReservedBaseUnits + neededTokensBaseUnits;
         const newFreeBaseUnits = currentFreeBaseUnits - neededTokensBaseUnits;
 
-        // 4. Update Treasury Snapshot
-        await tx.custodialTreasurySnapshot.upsert({
-          where: { treasuryAddress: AUTHORIZED_TREASURY_WALLET.toLowerCase() },
-          create: {
+        // 4. Update Treasury Snapshot with atomic conditional concurrency guard
+        const updateSnapshotCount = await tx.custodialTreasurySnapshot.updateMany({
+          where: {
             treasuryAddress: AUTHORIZED_TREASURY_WALLET.toLowerCase(),
-            totalOnChainHoldingsBaseUnits: CustodialAllocationLedger.INITIAL_MINTED_SUPPLY_BASE_UNITS.toString(),
-            reservedCustodialAllocationsBaseUnits: newReservedBaseUnits.toString(),
-            unrestrictedFreeBaseUnits: newFreeBaseUnits.toString(),
-            isSolvent: newFreeBaseUnits >= 0n,
+            unrestrictedFreeBaseUnits: { gte: neededTokensBaseUnits.toString() },
           },
-          update: {
+          data: {
             reservedCustodialAllocationsBaseUnits: newReservedBaseUnits.toString(),
             unrestrictedFreeBaseUnits: newFreeBaseUnits.toString(),
             updatedAt: now,
           },
         });
+
+        if (updateSnapshotCount.count === 0) {
+          throw new Error('CONCURRENCY_CONFLICT: Treasury free balance changed concurrently or is insufficient.');
+        }
 
         // 5. Record Treasury Movement
         await tx.custodialTreasuryMovement.create({
@@ -487,8 +482,8 @@ export class CustodialAllocationLedger {
             amountBaseUnits: neededTokensBaseUnits.toString(),
             balanceBefore: currentFreeBaseUnits.toString(),
             balanceAfter: newFreeBaseUnits.toString(),
-            referenceId: params.allocationId,
-            purpose: `Collateral reserve for allocation ${params.allocationId} (${alloc.displayName})`,
+            referenceId: targetAllocationId,
+            purpose: `Collateral reserve for allocation ${targetAllocationId} (${alloc.displayName})`,
             authorizedBy: cleanAdmin,
             timestamp: now,
           },
@@ -498,7 +493,7 @@ export class CustodialAllocationLedger {
         const maturesAt = new Date(now.getTime() + alloc.lockDurationMonths * 30 * 24 * 60 * 60 * 1000);
         const updateResult = await tx.custodialAllocation.updateMany({
           where: {
-            allocationId: params.allocationId,
+            allocationId: targetAllocationId,
             status: 'PENDING_PAYMENT_VERIFICATION',
           },
           data: {
@@ -509,15 +504,15 @@ export class CustodialAllocationLedger {
         });
 
         if (updateResult.count === 0) {
-          throw new Error(`CONCURRENT_CONFLICT: Allocation ${params.allocationId} has already been verified or updated.`);
+          throw new Error(`CONCURRENT_CONFLICT: Allocation ${targetAllocationId} has already been verified or updated.`);
         }
 
         const updatedAlloc = await tx.custodialAllocation.findUnique({
-          where: { allocationId: params.allocationId },
+          where: { allocationId: targetAllocationId },
         });
 
         const updatedPayment = await tx.custodialPaymentRecord.update({
-          where: { allocationId: params.allocationId },
+          where: { allocationId: targetAllocationId },
           data: {
             verificationStatus: 'VERIFIED',
             verifiedAt: now,
@@ -535,7 +530,7 @@ export class CustodialAllocationLedger {
             rawReference: payment.paymentReference,
             paymentRail: payment.paymentRail,
             environment: 'MANUAL_SANDBOX',
-            allocationOrInvId: params.allocationId,
+            allocationOrInvId: targetAllocationId,
             amountPaidINR: payment.amountPaid,
             registeredBy: cleanAdmin,
             registeredAt: now,
@@ -543,14 +538,14 @@ export class CustodialAllocationLedger {
           },
           update: {
             status: 'ACTIVE',
-            allocationOrInvId: params.allocationId,
+            allocationOrInvId: targetAllocationId,
           },
         });
 
         // 7. Audit Log
         await tx.custodialLedgerAudit.create({
           data: {
-            allocationId: params.allocationId,
+            allocationId: targetAllocationId,
             actor: cleanAdmin,
             action: 'PAYMENT_MANUALLY_VERIFIED_AND_ALLOCATION_ACTIVATED',
             details: `Payment confirmed by admin ${cleanAdmin}. Ref: ${payment.paymentReference}. Reserved ${alloc.allocatedTokensFormatted} LIORA.`,
@@ -562,6 +557,52 @@ export class CustodialAllocationLedger {
             },
           },
         });
+
+        // 8. Update TokenBalance for the investor with strict lock tracking
+        const wallet = await tx.verifiedWallet.findFirst({
+          where: { walletAddress: alloc.investorAddress.toLowerCase() },
+        });
+        if (wallet) {
+          const allocTokensNum = Number(toSafeBigInt(alloc.allocatedTokensBaseUnits) / 10n ** 18n);
+          const isLocked = alloc.lockDurationMonths > 0;
+          const lockedDeltaUnits = isLocked ? toSafeBigInt(alloc.allocatedTokensBaseUnits) : 0n;
+          const lockedDeltaTokens = isLocked ? allocTokensNum : 0;
+
+          const existingBal = await tx.tokenBalance.findFirst({
+            where: { userId: wallet.userId, tokenSymbol: 'LIORA' },
+          });
+          if (existingBal) {
+            const curUnits = toSafeBigInt(existingBal.balanceBaseUnits);
+            const updatedUnits = curUnits + toSafeBigInt(alloc.allocatedTokensBaseUnits);
+            const curLockedUnits = toSafeBigInt(existingBal.lockedBaseUnits);
+            const updatedLockedUnits = curLockedUnits + lockedDeltaUnits;
+
+            await tx.tokenBalance.update({
+              where: { id: existingBal.id },
+              data: {
+                balance: Number(existingBal.balance) + allocTokensNum,
+                balanceRaw: updatedUnits.toString(),
+                balanceBaseUnits: updatedUnits.toString(),
+                lockedBalance: Number(existingBal.lockedBalance) + lockedDeltaTokens,
+                lockedBaseUnits: updatedLockedUnits.toString(),
+                updatedAt: now,
+              },
+            });
+          } else {
+            await tx.tokenBalance.create({
+              data: {
+                userId: wallet.userId,
+                tokenSymbol: 'LIORA',
+                balance: allocTokensNum,
+                balanceRaw: alloc.allocatedTokensBaseUnits.toString(),
+                balanceBaseUnits: alloc.allocatedTokensBaseUnits.toString(),
+                lockedBalance: lockedDeltaTokens,
+                lockedBaseUnits: lockedDeltaUnits.toString(),
+                isDemoBalance: false,
+              },
+            });
+          }
+        }
 
         return this.mapDbToRecord({ ...updatedAlloc, paymentRecord: updatedPayment });
       });
@@ -705,37 +746,35 @@ export class CustodialAllocationLedger {
     try {
       const now = new Date();
       const result = await prisma.$transaction(async (tx) => {
-        // Load treasury snapshot
+        // Load treasury snapshot (fail-closed)
         const snapshot = await tx.custodialTreasurySnapshot.findUnique({
           where: { treasuryAddress: AUTHORIZED_TREASURY_WALLET.toLowerCase() },
         });
 
-        const availableFree = snapshot
-          ? toSafeBigInt(snapshot.unrestrictedFreeBaseUnits)
-          : this.INITIAL_MINTED_SUPPLY_BASE_UNITS;
+        // Validate freshness, chain identity, and unencumbered backing
+        verifyTreasurySolvency(snapshot, spendBaseUnits, AUTHORIZED_TREASURY_WALLET);
 
-        if (spendBaseUnits > availableFree) {
-          throw new Error(
-            `INSUFFICIENT_UNRESERVED_TREASURY_BALANCE: Spend request (${spendBaseUnits.toString()} base units) exceeds unrestricted free treasury balance (${availableFree.toString()} base units). Cannot spend tokens reserved for investor custodial allocations.`
-          );
-        }
-
-        const currentTotal = snapshot
-          ? toSafeBigInt(snapshot.totalOnChainHoldingsBaseUnits)
-          : this.INITIAL_MINTED_SUPPLY_BASE_UNITS;
-
+        const availableFree = toSafeBigInt(snapshot!.unrestrictedFreeBaseUnits);
+        const currentTotal = toSafeBigInt(snapshot!.totalOnChainHoldingsBaseUnits);
         const newFree = availableFree - spendBaseUnits;
         const newTotal = currentTotal - spendBaseUnits;
 
-        // Update snapshot
-        await tx.custodialTreasurySnapshot.update({
-          where: { treasuryAddress: AUTHORIZED_TREASURY_WALLET.toLowerCase() },
+        // Update snapshot with conditional atomic guard
+        const updateCount = await tx.custodialTreasurySnapshot.updateMany({
+          where: {
+            treasuryAddress: AUTHORIZED_TREASURY_WALLET.toLowerCase(),
+            unrestrictedFreeBaseUnits: { gte: spendBaseUnits.toString() },
+          },
           data: {
             totalOnChainHoldingsBaseUnits: newTotal.toString(),
             unrestrictedFreeBaseUnits: newFree.toString(),
             updatedAt: now,
           },
         });
+
+        if (updateCount.count === 0) {
+          throw new Error('CONCURRENCY_CONFLICT: Treasury free balance modified concurrently or is insufficient.');
+        }
 
         // Record movement
         await tx.custodialTreasuryMovement.create({

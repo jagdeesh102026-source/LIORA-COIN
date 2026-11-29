@@ -6,6 +6,7 @@ import { PREVIEW_CONFIG } from '../../config/previewConfig';
 import { PrelaunchAdminTab } from '../../components/prelaunch/PrelaunchAdminTab';
 import { AdminSettlementConsole } from '../../components/settlement/AdminSettlementConsole';
 import { AdminCustodyTab } from '../../components/admin/AdminCustodyTab';
+import { AdminInvestorsTab } from '../../components/admin/AdminInvestorsTab';
 import {
   ShieldAlert,
   Settings,
@@ -45,8 +46,8 @@ export default function AdminPage() {
   const [minSwap, setMinSwap] = useState(adminConfig.minSwapForCommissionUsd);
   const [saveSuccess, setSaveSuccess] = useState(false);
 
-  // Admin Tab State: Pre-Launch Pricing, Trading Bot, Exchange, Settlements, or Custody
-  const [adminTab, setAdminTab] = useState<'PRELAUNCH' | 'TRADING_BOT' | 'EXCHANGE' | 'SETTLEMENTS' | 'CUSTODY'>('PRELAUNCH');
+  // Admin Tab State: Investors, Custody, Pre-Launch Pricing, Trading Bot, Exchange, or Settlements
+  const [adminTab, setAdminTab] = useState<'INVESTORS' | 'CUSTODY' | 'PRELAUNCH' | 'TRADING_BOT' | 'EXCHANGE' | 'SETTLEMENTS'>('INVESTORS');
   const [botSubscribers, setBotSubscribers] = useState<any[]>([]);
   const [botTrials, setBotTrials] = useState<any[]>([]);
   const [auditLogs, setAuditLogs] = useState<any[]>([]);
@@ -280,6 +281,24 @@ export default function AdminPage() {
       {/* Admin Module Tabs */}
       <div className="flex items-center gap-3 border-b border-[var(--border-subtle)] pb-2 overflow-x-auto">
         <button
+          onClick={() => setAdminTab('INVESTORS')}
+          className={`px-4 py-2 rounded-xl text-xs font-bold transition-all shrink-0 cursor-pointer ${adminTab === 'INVESTORS'
+            ? 'bg-amber-400 text-black shadow-md'
+            : 'text-secondary hover:text-white bg-[var(--bg-elevated)]'
+            }`}
+        >
+          👥 Registered Investors &amp; Balances
+        </button>
+        <button
+          onClick={() => setAdminTab('CUSTODY')}
+          className={`px-4 py-2 rounded-xl text-xs font-bold transition-all shrink-0 cursor-pointer ${adminTab === 'CUSTODY'
+            ? 'bg-amber-400 text-black shadow-md'
+            : 'text-secondary hover:text-white bg-[var(--bg-elevated)]'
+            }`}
+        >
+          💳 Custodial Payments &amp; Allocations
+        </button>
+        <button
           onClick={() => setAdminTab('PRELAUNCH')}
           className={`px-4 py-2 rounded-xl text-xs font-bold transition-all shrink-0 cursor-pointer ${adminTab === 'PRELAUNCH'
             ? 'bg-amber-400 text-black shadow-md'
@@ -317,16 +336,15 @@ export default function AdminPage() {
         >
           💼 Manual Settlement &amp; Collateral (Sprint 2)
         </button>
-        <button
-          onClick={() => setAdminTab('CUSTODY')}
-          className={`px-4 py-2 rounded-xl text-xs font-bold transition-all shrink-0 cursor-pointer ${adminTab === 'CUSTODY'
-            ? 'bg-amber-400 text-black shadow-md'
-            : 'text-secondary hover:text-white bg-[var(--bg-elevated)]'
-            }`}
-        >
-          💳 Custodial Payments &amp; Allocations
-        </button>
       </div>
+
+      {adminTab === 'INVESTORS' && (
+        <AdminInvestorsTab />
+      )}
+
+      {adminTab === 'CUSTODY' && (
+        <AdminCustodyTab />
+      )}
 
       {adminTab === 'PRELAUNCH' && (
         <PrelaunchAdminTab />
@@ -334,10 +352,6 @@ export default function AdminPage() {
 
       {adminTab === 'SETTLEMENTS' && (
         <AdminSettlementConsole />
-      )}
-
-      {adminTab === 'CUSTODY' && (
-        <AdminCustodyTab />
       )}
 
       {!PREVIEW_CONFIG.hideTradingBot && adminTab === 'TRADING_BOT' && (

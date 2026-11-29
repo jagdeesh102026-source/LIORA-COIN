@@ -10,11 +10,11 @@ import {
   RefreshCcw,
   Clock,
   Search,
-  FileText,
   CreditCard,
   User,
   ArrowUpRight,
-  Lock
+  Lock,
+  X
 } from 'lucide-react';
 
 interface ManualPayment {
@@ -52,6 +52,17 @@ export function AdminCustodyTab() {
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'PENDING' | 'ACTIVE' | 'REJECTED'>('ALL');
 
+  // Action modal / prompt state
+  const [actionTarget, setActionTarget] = useState<{
+    id: string;
+    action: 'APPROVE' | 'REJECT';
+    investorName?: string;
+    tokens?: string;
+    amount?: number;
+  } | null>(null);
+  const [adminNotes, setAdminNotes] = useState('');
+  const [isProcessing, setIsProcessing] = useState(false);
+
   const fetchAllocations = useCallback(async () => {
     setIsLoading(true);
     setError(null);
@@ -75,6 +86,48 @@ export function AdminCustodyTab() {
   useEffect(() => {
     fetchAllocations();
   }, [fetchAllocations]);
+
+  const handleActionSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!actionTarget) return;
+
+    setIsProcessing(true);
+    setError(null);
+    setSuccessMsg(null);
+
+    try {
+      const res = await fetch('/api/custody/verify-payment', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        credentials: 'include',
+        body: JSON.stringify({
+          allocationId: actionTarget.id,
+          action: actionTarget.action,
+          adminNotes: adminNotes.trim() || undefined,
+        }),
+      });
+
+      const data = await res.json();
+      if (res.ok && data.success) {
+        setSuccessMsg(
+          actionTarget.action === 'APPROVE'
+            ? `Payment verified & allocation activated successfully for ${actionTarget.id}. Tokens reserved in PostgreSQL ledger.`
+            : `Allocation ${actionTarget.id} was rejected.`
+        );
+        setActionTarget(null);
+        setAdminNotes('');
+        fetchAllocations();
+      } else {
+        setError(data.message || data.error || 'Verification failed');
+      }
+    } catch (err: any) {
+      setError(`Operation failed: ${err.message}`);
+    } finally {
+      setIsProcessing(false);
+    }
+  };
 
   const filteredAllocations = allocations.filter((item) => {
     const matchesSearch =
@@ -103,21 +156,6 @@ export function AdminCustodyTab() {
 
   return (
     <div className="space-y-6">
-      {/* Production Financial Safety Gate Advisory */}
-      <div className="p-4 rounded-2xl bg-amber-500/10 border border-amber-500/30 text-amber-300 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div className="flex items-center gap-2.5">
-          <Lock className="w-4 h-4 text-amber-400 shrink-0" />
-          <span>
-            <strong>FINANCIAL SAFETY CONTROLS ACTIVE:</strong> Payment verification mutations, manual allocation approvals, and token releases are locked by protocol safety controls. Allocations and UTR submissions are displayed in read-only audit mode.
-          </span>
-        </div>
-        <div className="shrink-0 flex items-center gap-2">
-          <span className="px-2.5 py-1 rounded-lg bg-emerald-500/20 text-emerald-300 font-mono text-[10px] font-bold border border-emerald-500/40">
-            BSC Mainnet (Chain ID 56)
-          </span>
-        </div>
-      </div>
-
       {/* Header & Controls */}
       <div className="p-6 rounded-3xl bg-[var(--bg-elevated)] border border-[var(--border-prominent)] shadow-xl flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
@@ -126,7 +164,7 @@ export function AdminCustodyTab() {
             <h2 className="text-xl font-extrabold text-white">Custodial Allocations &amp; UTR Payment Verification</h2>
           </div>
           <p className="text-xs text-secondary mt-1">
-            Review manual bank transfers (IMPS/NEFT/RTGS) and verify UTR payment references in read-only audit mode.
+            Review manual bank transfers (IMPS/NEFT/RTGS) and verify UTR payment references to approve custodial token allocations.
           </p>
 
           <div className="flex flex-wrap items-center gap-2 mt-3">
@@ -137,9 +175,9 @@ export function AdminCustodyTab() {
             <span className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-[var(--bg-primary)] border border-[var(--border-subtle)] text-slate-300 font-mono text-[11px]">
               Proxy: 0xE7B7...630A
             </span>
-            <span className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-amber-500/10 border border-amber-500/30 text-amber-300 font-mono text-[11px]">
-              <Lock className="w-3 h-3 text-amber-400" />
-              Approval Controls: Locked
+            <span className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-blue-500/10 border border-blue-500/30 text-blue-300 font-mono text-[11px]">
+              <ShieldCheck className="w-3 h-3 text-blue-400" />
+              Admin Verification Active
             </span>
           </div>
         </div>
@@ -238,7 +276,7 @@ export function AdminCustodyTab() {
                 <th className="py-3 px-4">Plan / Tokens</th>
                 <th className="py-3 px-4">Payment / UTR</th>
                 <th className="py-3 px-4">Status</th>
-                <th className="py-3 px-4 text-right">Approval Controls</th>
+                <th className="py-3 px-4 text-right">Approval Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[var(--border-subtle)]">
@@ -312,22 +350,36 @@ export function AdminCustodyTab() {
                     </td>
                     <td className="py-3.5 px-4 text-right">
                       {alloc.status === 'PENDING_PAYMENT_VERIFICATION' ? (
-                        <div className="flex items-center justify-end gap-1.5" title="Financial execution and payment verification mutations are disabled under production safety controls.">
+                        <div className="flex items-center justify-end gap-1.5">
                           <button
                             type="button"
-                            disabled
-                            className="px-2.5 py-1 rounded-lg bg-slate-800 text-slate-400 border border-slate-700/60 font-bold text-[11px] cursor-not-allowed opacity-60 flex items-center gap-1"
+                            onClick={() =>
+                              setActionTarget({
+                                id: alloc.allocationId,
+                                action: 'APPROVE',
+                                investorName: alloc.investorName,
+                                tokens: alloc.allocatedTokensFormatted,
+                                amount: alloc.principalINR,
+                              })
+                            }
+                            className="px-2.5 py-1 rounded-lg bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 hover:bg-emerald-500/30 font-bold text-[11px] cursor-pointer transition-colors"
                           >
-                            <Lock className="w-3 h-3 text-amber-400" />
-                            <span>Verify &amp; Approve</span>
+                            Verify &amp; Approve
                           </button>
                           <button
                             type="button"
-                            disabled
-                            className="px-2.5 py-1 rounded-lg bg-slate-800 text-slate-400 border border-slate-700/60 font-bold text-[11px] cursor-not-allowed opacity-60 flex items-center gap-1"
+                            onClick={() =>
+                              setActionTarget({
+                                id: alloc.allocationId,
+                                action: 'REJECT',
+                                investorName: alloc.investorName,
+                                tokens: alloc.allocatedTokensFormatted,
+                                amount: alloc.principalINR,
+                              })
+                            }
+                            className="px-2.5 py-1 rounded-lg bg-rose-500/20 text-rose-300 border border-rose-500/40 hover:bg-rose-500/30 font-bold text-[11px] cursor-pointer transition-colors"
                           >
-                            <Lock className="w-3 h-3 text-amber-400" />
-                            <span>Reject</span>
+                            Reject
                           </button>
                         </div>
                       ) : (
@@ -341,6 +393,103 @@ export function AdminCustodyTab() {
           </table>
         </div>
       </div>
+
+      {/* Review & Action Confirmation Modal */}
+      {actionTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-fade-in">
+          <div className="w-full max-w-md p-6 rounded-3xl bg-[var(--bg-elevated)] border border-[var(--border-prominent)] shadow-2xl space-y-4">
+            <div className="flex items-center justify-between pb-2 border-b border-[var(--border-subtle)]">
+              <div className="flex items-center gap-2">
+                {actionTarget.action === 'APPROVE' ? (
+                  <CheckCircle className="w-5 h-5 text-emerald-400" />
+                ) : (
+                  <XCircle className="w-5 h-5 text-rose-400" />
+                )}
+                <h3 className="text-base font-bold text-white">
+                  {actionTarget.action === 'APPROVE' ? 'Verify & Approve Payment' : 'Reject Payment Reference'}
+                </h3>
+              </div>
+              <button
+                onClick={() => setActionTarget(null)}
+                className="text-secondary hover:text-white p-1 rounded-lg cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-3 rounded-xl bg-[var(--bg-primary)] border border-[var(--border-subtle)] text-xs space-y-1">
+              <div className="flex justify-between">
+                <span className="text-secondary">Allocation ID:</span>
+                <span className="font-mono text-white font-bold">{actionTarget.id}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-secondary">Investor:</span>
+                <span className="text-white font-semibold">{actionTarget.investorName || 'Investor'}</span>
+              </div>
+              {actionTarget.tokens && (
+                <div className="flex justify-between">
+                  <span className="text-secondary">Tokens:</span>
+                  <span className="text-amber-400 font-bold font-mono">{actionTarget.tokens} LIORA</span>
+                </div>
+              )}
+              {actionTarget.amount && (
+                <div className="flex justify-between">
+                  <span className="text-secondary">Amount Paid:</span>
+                  <span className="text-white font-bold" suppressHydrationWarning>₹{actionTarget.amount.toLocaleString()}</span>
+                </div>
+              )}
+            </div>
+
+            <p className="text-xs text-secondary leading-relaxed">
+              {actionTarget.action === 'APPROVE'
+                ? 'Confirming verifies off-chain bank receipt, activates the custodial allocation in PostgreSQL, reserves the LIORA tokens from the treasury pool, and updates the investor balance.'
+                : 'Rejecting invalidates the payment reference. No tokens will be credited or reserved.'}
+            </p>
+
+            <form onSubmit={handleActionSubmit} className="space-y-3.5">
+              <div>
+                <label className="block text-xs font-semibold text-slate-300 mb-1">
+                  Administrator Audit Notes
+                </label>
+                <textarea
+                  rows={2}
+                  required
+                  placeholder={
+                    actionTarget.action === 'APPROVE'
+                      ? 'e.g. Bank statement verified; funds credited via IMPS reference'
+                      : 'e.g. Invalid UTR reference / funds not credited'
+                  }
+                  value={adminNotes}
+                  onChange={(e) => setAdminNotes(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl bg-[var(--bg-primary)] border border-[var(--border-subtle)] text-xs text-white placeholder-secondary focus:outline-none focus:border-[var(--brand-accent)]"
+                />
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setActionTarget(null)}
+                  disabled={isProcessing}
+                  className="px-4 py-2 rounded-xl bg-[var(--bg-primary)] border border-[var(--border-subtle)] text-xs font-semibold text-secondary hover:text-white cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={isProcessing}
+                  className={`px-4 py-2 rounded-xl font-bold text-xs flex items-center gap-1.5 cursor-pointer disabled:opacity-50 ${
+                    actionTarget.action === 'APPROVE'
+                      ? 'bg-emerald-500 text-black hover:bg-emerald-400'
+                      : 'bg-rose-500 text-white hover:bg-rose-600'
+                  }`}
+                >
+                  {isProcessing ? 'Processing...' : actionTarget.action === 'APPROVE' ? 'Confirm & Approve' : 'Confirm Rejection'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

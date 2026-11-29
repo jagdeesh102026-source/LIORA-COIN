@@ -6,6 +6,11 @@ import { SettlementPersistentStore } from '@/lib/server/settlement/settlementPer
 import { getAuthenticatedUser, validateCsrfProtection } from '@/lib/server/adminAuth';
 import { serverDb } from '@/lib/server/db';
 import { LioraPricingScheduleService } from '@/lib/pricing/lioraPricingSchedule';
+import {
+  isFinancialExecutionPermitted,
+  financialExecutionLockedResponse,
+  sanitizeFinancialApiError,
+} from '@/lib/server/financialControls';
 
 export const dynamic = 'force-dynamic';
 
@@ -39,22 +44,8 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ success: false, error: 'CSRF_REJECTED', message: csrfCheck.reason }, { status: 403 });
     }
 
-    if (process.env.NODE_ENV === 'production' || process.env.OXENIQ_ENV === 'production') {
-      return NextResponse.json(
-        {
-          success: false,
-          error: 'PAYMENT_EXECUTION_DISABLED',
-          message: 'Manual payment intent submission is disabled in production.',
-        },
-        { status: 403 }
-      );
-    }
-
-    const chainIdHeader = req.headers.get('x-chain-id');
-    const chainId = chainIdHeader ? parseInt(chainIdHeader, 10) : undefined;
-    const sandboxCheck = SettlementPersistentStore.enforceSandboxRestrictions({ chainId });
-    if (!sandboxCheck.permitted) {
-      return NextResponse.json({ success: false, error: sandboxCheck.error }, { status: 400 });
+    if (!isFinancialExecutionPermitted('MANUAL_PURCHASE_SUBMISSION')) {
+      return financialExecutionLockedResponse('MANUAL_PURCHASE_SUBMISSION');
     }
 
     const body = await req.json();
@@ -130,9 +121,7 @@ export async function POST(req: NextRequest) {
       isSandboxSimulation: true,
     });
   } catch (err: any) {
-    return NextResponse.json(
-      { success: false, error: 'SERVER_EXCEPTION', message: err.message },
-      { status: 500 }
-    );
+    const sanitized = sanitizeFinancialApiError(err, 'Failed to register manual payment intent.');
+    return NextResponse.json(sanitized.response, { status: sanitized.status });
   }
 }

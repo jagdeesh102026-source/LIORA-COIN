@@ -136,6 +136,7 @@ model User {
   balances            TokenBalance[]
   movements           BalanceMovement[]
   ledgerAccounts      LedgerAccount[]
+  sellRequests        CustodialSellRequest[]
 
   @@map("users")
 }
@@ -736,6 +737,33 @@ model CustodialLedgerAudit {
   @@index([action])
   @@index([timestamp])
   @@map("custodial_ledger_audits")
+}
+
+model CustodialSellRequest {
+  id                    String    @id @default(uuid())
+  sellRequestId         String    @unique
+  userId                String
+  tokenSymbol           String    @default("LIORA")
+  amountTokens          Decimal   @db.Decimal(36, 18)
+  amountBaseUnits       Decimal   @db.Decimal(78, 0)
+  indicativePayoutINR   Decimal   @db.Decimal(28, 2)
+  actualPayoutINR       Decimal?  @db.Decimal(28, 2)
+  bankAccountDetails    String
+  maskedBankDetails     String
+  status                String    @default("PENDING_ADMIN_REVIEW")
+  payoutReference       String?   @unique
+  adminNotes            String?
+  processedBy           String?
+  rejectionReason       String?
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @default(now()) @updatedAt
+  completedAt           DateTime?
+
+  user                  User      @relation(fields: [userId], references: [id], onDelete: Restrict)
+
+  @@index([userId])
+  @@index([status])
+  @@map("custodial_sell_requests")
 }
 
 // ============================================================================

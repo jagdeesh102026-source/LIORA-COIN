@@ -4,7 +4,14 @@ import { requireSettlementInvestor, requireSettlementAdmin } from '@/lib/server/
 import { SettlementPersistentStore } from '@/lib/server/settlement/settlementPersistentStore';
 import { getAuthenticatedUser } from '@/lib/server/adminAuth';
 import { serverDb } from '@/lib/server/db';
+import { prisma } from '@/lib/server/prisma';
 import { LioraPricingScheduleService } from '@/lib/pricing/lioraPricingSchedule';
+import {
+  toBaseUnitsSafe,
+  formatTokenUnits,
+  formatTokenWithCommas,
+  computeIndicativeINR,
+} from '@/lib/custody/tokenMath';
 
 export const dynamic = 'force-dynamic';
 
@@ -102,9 +109,10 @@ export async function GET(req: NextRequest) {
     }
     const currentPriceNum = parseFloat(currentRefPriceINR) || 0.20;
 
-    // Partition records into Confirmed, Pending, and Rejected
+    // Partition records into Confirmed, Pending, Completed, and Rejected
     const confirmedAllocations: any[] = [];
     const pendingAllocations: any[] = [];
+    const completedAllocations: any[] = [];
     const rejectedAllocations: any[] = [];
 
     let totalConfirmedAtomic = 0n;
@@ -113,17 +121,19 @@ export async function GET(req: NextRequest) {
     let totalPurchaseUSD = 0;
 
     for (const rec of records) {
-      const atomicUnits = BigInt(rec.allocatedTokensBaseUnits || '0');
+      const atomicUnits = toBaseUnitsSafe(rec.allocatedTokensBaseUnits);
       if (
         rec.status === 'ACTIVE_CUSTODIAL_ALLOCATION' ||
         rec.status === 'PAYMENT_INDEPENDENTLY_VERIFIED' ||
-        rec.status === 'MATURED_AWAITING_PAYOUT' ||
-        rec.status === 'SETTLEMENT_COMPLETED'
+        rec.status === 'MATURED_AWAITING_PAYOUT'
       ) {
         confirmedAllocations.push(rec);
         totalConfirmedAtomic += atomicUnits;
         totalPurchaseINR += rec.principalINR || 0;
         totalPurchaseUSD += rec.principalUSD || 0;
+      } else if (rec.status === 'SETTLEMENT_COMPLETED') {
+        // Completed/redeemed allocations are NOT counted as currently held tokens (no double counting)
+        completedAllocations.push(rec);
       } else if (rec.status === 'PENDING_PAYMENT_VERIFICATION') {
         pendingAllocations.push(rec);
         totalPendingAtomic += atomicUnits;
@@ -132,17 +142,40 @@ export async function GET(req: NextRequest) {
       }
     }
 
-    const totalConfirmedLIORA = Number(totalConfirmedAtomic / 10n ** 18n);
-    const totalPendingLIORA = Number(totalPendingAtomic / 10n ** 18n);
-    const illustrativeValueINR = (totalConfirmedLIORA * currentPriceNum).toFixed(2);
+    // Check PostgreSQL TokenBalance for authoritative totals
+    let authoritativeTotal = totalConfirmedAtomic;
+    let authoritativeLocked = 0n;
+    if (auth.userId) {
+      const tb = await prisma.tokenBalance.findFirst({
+        where: { userId: auth.userId, tokenSymbol: 'LIORA' },
+      });
+      if (tb) {
+        authoritativeTotal = toBaseUnitsSafe(tb.balanceBaseUnits);
+        authoritativeLocked = toBaseUnitsSafe(tb.lockedBaseUnits);
+      }
+    }
+
+    const availableAtomic = authoritativeTotal > authoritativeLocked
+      ? authoritativeTotal - authoritativeLocked
+      : 0n;
+
+    const totalConfirmedFormatted = formatTokenWithCommas(authoritativeTotal);
+    const totalConfirmedLIORA = Number(formatTokenUnits(authoritativeTotal));
+    const totalPendingLIORA = Number(formatTokenUnits(totalPendingAtomic));
+    const totalPendingFormatted = formatTokenWithCommas(totalPendingAtomic);
+    const illustrativeValueINR = computeIndicativeINR(authoritativeTotal, currentRefPriceINR);
 
     return NextResponse.json({
       success: true,
       investorAddress: targetAddress.toLowerCase(),
       totalConfirmedLIORA,
-      totalConfirmedTokensFormatted: totalConfirmedLIORA.toLocaleString('en-US'),
+      totalConfirmedTokensFormatted: totalConfirmedFormatted,
       totalPendingLIORA,
-      totalPendingTokensFormatted: totalPendingLIORA.toLocaleString('en-US'),
+      totalPendingTokensFormatted: totalPendingFormatted,
+      lockedLIORA: Number(formatTokenUnits(authoritativeLocked)),
+      lockedTokensFormatted: formatTokenWithCommas(authoritativeLocked),
+      availableLIORA: Number(formatTokenUnits(availableAtomic)),
+      availableTokensFormatted: formatTokenWithCommas(availableAtomic),
       totalPurchaseINR,
       totalPurchaseUSD,
       currentReferencePriceINR: currentRefPriceINR,
@@ -152,14 +185,16 @@ export async function GET(req: NextRequest) {
       custodialAllocations: records,
       confirmedAllocations,
       pendingAllocations,
+      completedAllocations,
       rejectedAllocations,
       totalCount: records.length,
       custodyModel: 'COMPANY_CONTROLLED_CUSTODY_OPTION_A',
       isSandboxSimulation: true,
     });
   } catch (err: any) {
+    console.error('[GET_ALLOCATIONS_ERROR]', err);
     return NextResponse.json(
-      { success: false, error: 'SERVER_EXCEPTION', message: err.message },
+      { success: false, error: 'SERVER_EXCEPTION', message: 'Failed to retrieve allocations.' },
       { status: 500 }
     );
   }
