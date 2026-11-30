@@ -19,8 +19,17 @@ import {
   Check,
   AlertTriangle,
   RefreshCcw,
-  Sliders
+  Sliders,
+  QrCode,
+  Key,
+  Copy,
+  Download,
+  ShieldCheck,
+  ArrowLeft,
+  Clock
 } from 'lucide-react';
+
+type AdminAuthFlow = 'LOGIN' | 'MFA_CHALLENGE' | 'MFA_ENROLL' | 'SHOW_RECOVERY_CODES' | 'MFA_RECOVERY';
 
 export default function AdminPage() {
   const {
@@ -34,8 +43,27 @@ export default function AdminPage() {
 
   const [isUnlocked, setIsUnlocked] = useState(false);
   const [adminUser, setAdminUser] = useState<{ id: string; username: string; role: string } | null>(null);
+  const [authFlow, setAuthFlow] = useState<AdminAuthFlow>('LOGIN');
+
+  // Input states
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
+  const [mfaToken, setMfaToken] = useState('');
+  const [recoveryCode, setRecoveryCode] = useState('');
+
+  // Enrollment states
+  const [enrollData, setEnrollData] = useState<{
+    secret: string;
+    uri: string;
+    qrDataUrl: string;
+    expiresAt: string;
+  } | null>(null);
+  const [enrollToken, setEnrollToken] = useState('');
+  const [copiedKey, setCopiedKey] = useState(false);
+  const [recoveryCodes, setRecoveryCodes] = useState<string[]>([]);
+  const [savedCodesConfirmed, setSavedCodesConfirmed] = useState(false);
+  const [copiedAllCodes, setCopiedAllCodes] = useState(false);
+
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -63,14 +91,197 @@ export default function AdminPage() {
         if (res.ok) {
           const data = await res.json();
           if (data.authenticated && data.user?.role === 'ADMIN') {
-            setIsUnlocked(true);
-            setAdminUser(data.user);
+            if (data.session?.isMfaVerified && data.session?.sessionType === 'ADMIN_MFA_VERIFIED') {
+              setIsUnlocked(true);
+              setAdminUser(data.user);
+            } else if (data.session?.sessionType === 'ADMIN_ENROLLMENT') {
+              fetchEnrollmentDetails();
+            }
           }
         }
       } catch { }
     };
     verifySession();
   }, []);
+
+  const fetchEnrollmentDetails = async () => {
+    try {
+      const res = await fetch('/api/auth/mfa');
+      if (res.ok) {
+        const data = await res.json();
+        if (data.success && data.secret) {
+          setEnrollData({
+            secret: data.secret,
+            uri: data.uri,
+            qrDataUrl: data.qrDataUrl,
+            expiresAt: data.expiresAt,
+          });
+          setAuthFlow('MFA_ENROLL');
+        }
+      }
+    } catch { }
+  };
+
+  const handleAdminLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setIsSubmitting(true);
+    setErrorMsg(null);
+
+    try {
+      const res = await fetch('/api/auth/admin-login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          username,
+          password,
+          mfaToken: authFlow === 'MFA_CHALLENGE' ? mfaToken : undefined,
+          recoveryCode: authFlow === 'MFA_RECOVERY' ? recoveryCode : undefined,
+        }),
+      });
+
+      const data = await res.json();
+
+      if (res.ok && data.success) {
+        if (data.mfaEnrollmentRequired) {
+          setEnrollData({
+            secret: data.secret,
+            uri: data.uri,
+            qrDataUrl: data.qrDataUrl,
+            expiresAt: data.expiresAt,
+          });
+          setAuthFlow('MFA_ENROLL');
+          setErrorMsg(null);
+        } else {
+          setIsUnlocked(true);
+          setAdminUser(data.user);
+          setErrorMsg(null);
+          setPassword('');
+          setMfaToken('');
+          setRecoveryCode('');
+        }
+      } else if (data.mfaRequired) {
+        setAuthFlow('MFA_CHALLENGE');
+        setErrorMsg(null);
+      } else {
+        setErrorMsg(data.message || data.error || 'Authentication failed. Please verify credentials.');
+      }
+    } catch (err: any) {
+      setErrorMsg(`Authentication error: ${err.message}`);
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleCompleteEnrollment = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setIsSubmitting(true);
+    setErrorMsg(null);
+
+    try {
+      const res = await fetch('/api/auth/mfa', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token: enrollToken }),
+      });
+
+      const data = await res.json();
+
+      if (res.ok && data.success) {
+        setRecoveryCodes(data.recoveryCodes || []);
+        setAuthFlow('SHOW_RECOVERY_CODES');
+        setErrorMsg(null);
+      } else {
+        setErrorMsg(data.message || data.error || 'Failed to verify code. Please check and retry.');
+      }
+    } catch (err: any) {
+      setErrorMsg(`Enrollment verification error: ${err.message}`);
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleEmergencyRecovery = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setIsSubmitting(true);
+    setErrorMsg(null);
+
+    try {
+      const res = await fetch('/api/auth/mfa/recovery', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          username,
+          password,
+          recoveryCode,
+        }),
+      });
+
+      const data = await res.json();
+
+      if (res.ok && data.success) {
+        setIsUnlocked(true);
+        setAdminUser(data.user);
+        setErrorMsg(null);
+        setPassword('');
+        setRecoveryCode('');
+      } else {
+        setErrorMsg(data.message || data.error || 'Failed to authenticate with recovery code.');
+      }
+    } catch (err: any) {
+      setErrorMsg(`Recovery error: ${err.message}`);
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleAdminLogout = async () => {
+    try {
+      await fetch('/api/auth/logout', { method: 'POST' });
+    } catch { }
+    setIsUnlocked(false);
+    setAdminUser(null);
+    setAuthFlow('LOGIN');
+    setPassword('');
+    setMfaToken('');
+    setRecoveryCode('');
+    setEnrollToken('');
+    setEnrollData(null);
+  };
+
+  const downloadRecoveryCodes = () => {
+    const text = [
+      '================================================================',
+      'LIORA COIN — ADMINISTRATOR EMERGENCY RECOVERY CODES',
+      `Account: ${username || adminUser?.username || 'admin'}`,
+      `Generated: ${new Date().toUTCString()}`,
+      '================================================================',
+      'IMPORTANT:',
+      '- Each recovery code can be used ONLY ONCE.',
+      '- Store this file in an encrypted offline vault or physical safe.',
+      '- Never share these codes or store them on unencrypted shared drives.',
+      '================================================================',
+      '',
+      ...recoveryCodes.map((code, idx) => `[${idx + 1}] ${code}`),
+      '',
+      '================================================================',
+    ].join('\n');
+
+    const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `liora-admin-recovery-codes-${Date.now()}.txt`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  };
+
+  const copyAllRecoveryCodes = () => {
+    navigator.clipboard.writeText(recoveryCodes.join('\n'));
+    setCopiedAllCodes(true);
+    setTimeout(() => setCopiedAllCodes(false), 3000);
+  };
 
   const fetchBotAdminData = async () => {
     try {
@@ -88,12 +299,6 @@ export default function AdminPage() {
     } catch { }
   };
 
-  React.useEffect(() => {
-    if (isUnlocked) {
-      fetchBotAdminData();
-    }
-  }, [isUnlocked]);
-
   const handleRevokeUser = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!targetRevokeUserId) return;
@@ -101,10 +306,7 @@ export default function AdminPage() {
       const res = await fetch('/api/admin/bot/revoke', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          userId: targetRevokeUserId,
-          reason: revokeReason,
-        }),
+        body: JSON.stringify({ userId: targetRevokeUserId, reason: revokeReason }),
       });
       const data = await res.json();
       if (res.ok && data.success) {
@@ -118,42 +320,11 @@ export default function AdminPage() {
     }
   };
 
-  const handleAdminLogin = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setIsSubmitting(true);
-    setErrorMsg(null);
-
-    try {
-      const res = await fetch('/api/auth/admin-login', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ username, password }),
-      });
-
-      const data = await res.json();
-
-      if (res.ok && data.success) {
-        setIsUnlocked(true);
-        setAdminUser(data.user);
-        setErrorMsg(null);
-        setPassword('');
-      } else {
-        setErrorMsg(data.message || 'Invalid administrator credentials. Access denied.');
-      }
-    } catch (err: any) {
-      setErrorMsg(`Authentication error: ${err.message}`);
-    } finally {
-      setIsSubmitting(false);
+  React.useEffect(() => {
+    if (isUnlocked && adminTab === 'TRADING_BOT') {
+      fetchBotAdminData();
     }
-  };
-
-  const handleAdminLogout = async () => {
-    try {
-      await fetch('/api/auth/logout', { method: 'POST' });
-    } catch { }
-    setIsUnlocked(false);
-    setAdminUser(null);
-  };
+  }, [isUnlocked, adminTab]);
 
   const handleSaveConfig = () => {
     updateAdminConfig({
@@ -167,6 +338,351 @@ export default function AdminPage() {
   };
 
   if (!isUnlocked) {
+    // ------------------------------------------------------------------------
+    // STAGE 4: One-Time Emergency Recovery Codes Display
+    // ------------------------------------------------------------------------
+    if (authFlow === 'SHOW_RECOVERY_CODES') {
+      return (
+        <div className="max-w-xl mx-auto py-12 px-4 space-y-6">
+          <div className="p-8 rounded-3xl bg-[var(--bg-elevated)] border border-amber-500/40 shadow-2xl space-y-6 text-left">
+            <div className="flex items-center gap-3">
+              <div className="w-12 h-12 rounded-2xl bg-amber-500/10 border border-amber-500/30 text-amber-400 flex items-center justify-center shrink-0">
+                <Key className="w-6 h-6" />
+              </div>
+              <div>
+                <h1 className="text-xl font-extrabold text-white">Emergency Recovery Codes</h1>
+                <p className="text-xs text-amber-300/80">Save these codes in a secure location right now.</p>
+              </div>
+            </div>
+
+            <div className="p-4 rounded-xl bg-amber-950/20 border border-amber-500/30 text-xs text-amber-200/90 leading-relaxed">
+              These eight single-use recovery codes are your <strong>only emergency backup</strong> to access the administrator portal if your authenticator application is lost, wiped, or inaccessible. They are displayed <strong>only once</strong> and cannot be retrieved later.
+            </div>
+
+            {/* Recovery Codes Grid */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 p-4 rounded-2xl bg-[var(--bg-primary)] border border-[var(--border-subtle)] font-mono text-sm text-center">
+              {recoveryCodes.map((code, idx) => (
+                <div key={idx} className="p-2.5 rounded-lg bg-slate-900/80 border border-slate-700 text-white font-bold select-all tracking-wider">
+                  <span className="text-xs text-secondary mr-2">{idx + 1}.</span>
+                  {code}
+                </div>
+              ))}
+            </div>
+
+            {/* Action buttons */}
+            <div className="flex flex-col sm:flex-row gap-3">
+              <button
+                type="button"
+                onClick={copyAllRecoveryCodes}
+                className="flex-1 py-3 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-white text-xs font-bold flex items-center justify-center gap-2 cursor-pointer transition-colors"
+              >
+                {copiedAllCodes ? <Check className="w-4 h-4 text-emerald-400" /> : <Copy className="w-4 h-4" />}
+                <span>{copiedAllCodes ? 'All Codes Copied!' : 'Copy All Codes'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={downloadRecoveryCodes}
+                className="flex-1 py-3 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-white text-xs font-bold flex items-center justify-center gap-2 cursor-pointer transition-colors"
+              >
+                <Download className="w-4 h-4 text-amber-400" />
+                <span>Download as Text File</span>
+              </button>
+            </div>
+
+            {/* Acknowledgment checkbox */}
+            <label className="flex items-start gap-3 p-3.5 rounded-xl bg-slate-900/60 border border-[var(--border-subtle)] cursor-pointer">
+              <input
+                type="checkbox"
+                checked={savedCodesConfirmed}
+                onChange={(e) => setSavedCodesConfirmed(e.target.checked)}
+                className="mt-0.5 rounded text-amber-500 focus:ring-amber-400 cursor-pointer"
+              />
+              <span className="text-xs text-slate-300 leading-relaxed select-none">
+                I have securely copied or downloaded all 8 emergency recovery codes and understand that LIORA protocol staff cannot recover lost administrator credentials.
+              </span>
+            </label>
+
+            <button
+              type="button"
+              disabled={!savedCodesConfirmed}
+              onClick={() => {
+                setIsUnlocked(true);
+                setAuthFlow('LOGIN');
+              }}
+              className="w-full py-3.5 rounded-xl btn-metallic text-white font-bold text-xs shadow-lg flex items-center justify-center gap-2 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+            >
+              <ShieldCheck className="w-4 h-4 text-emerald-400" />
+              <span>Enter Administrator Portal</span>
+            </button>
+          </div>
+        </div>
+      );
+    }
+
+    // ------------------------------------------------------------------------
+    // STAGE 2: First-Time MFA Enrollment Setup
+    // ------------------------------------------------------------------------
+    if (authFlow === 'MFA_ENROLL' && enrollData) {
+      return (
+        <div className="max-w-xl mx-auto py-12 px-4 space-y-6">
+          <div className="p-8 rounded-3xl bg-[var(--bg-elevated)] border border-[var(--border-prominent)] shadow-2xl space-y-6 text-left">
+            <div className="flex items-center gap-3">
+              <div className="w-12 h-12 rounded-2xl bg-amber-500/10 border border-amber-500/30 text-amber-400 flex items-center justify-center shrink-0">
+                <QrCode className="w-6 h-6" />
+              </div>
+              <div>
+                <h1 className="text-xl font-extrabold text-white">LIORA Security — MFA Setup</h1>
+                <p className="text-xs text-secondary">Set up an authenticator application to protect administrator access.</p>
+              </div>
+            </div>
+
+            {/* Instructions */}
+            <div className="space-y-4 text-xs text-secondary">
+              <div className="p-4 rounded-xl bg-slate-900/60 border border-[var(--border-subtle)] space-y-2">
+                <span className="text-white font-bold text-xs flex items-center gap-2">
+                  <span className="w-5 h-5 rounded-full bg-amber-500/20 text-amber-400 flex items-center justify-center text-[10px] font-extrabold">1</span>
+                  Scan QR Code
+                </span>
+                <p className="text-[11px] leading-relaxed">
+                  Open <strong>Google Authenticator</strong>, <strong>Microsoft Authenticator</strong>, or another TOTP app and scan this QR code:
+                </p>
+
+                {/* Locally generated QR Code */}
+                {enrollData.qrDataUrl && (
+                  <div className="p-3 bg-white rounded-2xl w-fit mx-auto my-3 shadow-inner">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={enrollData.qrDataUrl}
+                      alt="TOTP Authenticator QR Code"
+                      width={200}
+                      height={200}
+                      className="rounded-xl block"
+                    />
+                  </div>
+                )}
+              </div>
+
+              {/* Manual Secret Key */}
+              <div className="p-4 rounded-xl bg-slate-900/60 border border-[var(--border-subtle)] space-y-2">
+                <span className="text-white font-bold text-xs flex items-center gap-2">
+                  <span className="w-5 h-5 rounded-full bg-amber-500/20 text-amber-400 flex items-center justify-center text-[10px] font-extrabold">2</span>
+                  Or Enter Secret Key Manually
+                </span>
+                <div className="flex items-center justify-between p-3 rounded-lg bg-[var(--bg-primary)] border border-slate-700 font-mono text-sm text-amber-300">
+                  <span className="select-all tracking-wider font-bold">{enrollData.secret}</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      navigator.clipboard.writeText(enrollData.secret);
+                      setCopiedKey(true);
+                      setTimeout(() => setCopiedKey(false), 2000);
+                    }}
+                    className="p-1.5 rounded-md hover:bg-slate-800 text-slate-400 hover:text-white transition-colors cursor-pointer"
+                    title="Copy manual key"
+                  >
+                    {copiedKey ? <Check className="w-4 h-4 text-emerald-400" /> : <Copy className="w-4 h-4" />}
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {/* Verification Form */}
+            <form onSubmit={handleCompleteEnrollment} className="space-y-4">
+              <div>
+                <label className="block text-xs font-semibold text-slate-300 mb-1.5 flex items-center gap-2">
+                  <span className="w-5 h-5 rounded-full bg-amber-500/20 text-amber-400 flex items-center justify-center text-[10px] font-extrabold">3</span>
+                  Enter 6-Digit Authenticator Code
+                </label>
+                <input
+                  type="text"
+                  maxLength={6}
+                  placeholder="e.g. 123456"
+                  value={enrollToken}
+                  onChange={(e) => setEnrollToken(e.target.value.replace(/\D/g, ''))}
+                  className="w-full px-4 py-3.5 rounded-xl bg-[var(--bg-primary)] border border-[var(--border-subtle)] text-center text-xl font-mono tracking-widest text-white placeholder-secondary focus:outline-none focus:border-[var(--brand-accent)]"
+                  autoFocus
+                  required
+                />
+                {errorMsg && <p className="text-xs text-rose-400 mt-2">{errorMsg}</p>}
+              </div>
+
+              <div className="flex items-center justify-between text-[11px] text-secondary">
+                <span className="flex items-center gap-1.5">
+                  <Clock className="w-3.5 h-3.5 text-amber-400" />
+                  Enrollment session expires in 10 minutes
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAuthFlow('LOGIN');
+                    setErrorMsg(null);
+                  }}
+                  className="text-amber-400 hover:underline cursor-pointer"
+                >
+                  Cancel
+                </button>
+              </div>
+
+              <button
+                type="submit"
+                disabled={isSubmitting || enrollToken.length !== 6}
+                className="w-full py-3.5 rounded-xl btn-metallic text-white font-bold text-xs shadow-lg flex items-center justify-center gap-2 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+              >
+                <ShieldCheck className="w-4 h-4" />
+                <span>{isSubmitting ? 'Verifying Code...' : 'Activate MFA & Complete Setup'}</span>
+              </button>
+            </form>
+          </div>
+        </div>
+      );
+    }
+
+    // ------------------------------------------------------------------------
+    // STAGE 3A: Subsequent Login — 6-Digit MFA Challenge
+    // ------------------------------------------------------------------------
+    if (authFlow === 'MFA_CHALLENGE') {
+      return (
+        <div className="max-w-md mx-auto py-16 space-y-6">
+          <div className="p-8 rounded-3xl bg-[var(--bg-elevated)] border border-[var(--border-prominent)] shadow-2xl text-center space-y-6">
+            <div className="w-16 h-16 rounded-full bg-amber-500/10 border border-amber-500/30 text-amber-400 flex items-center justify-center mx-auto">
+              <ShieldAlert className="w-8 h-8" />
+            </div>
+
+            <div>
+              <h1 className="text-2xl font-extrabold text-white">Two-Factor Authentication</h1>
+              <p className="text-xs text-secondary mt-1">
+                Enter the 6-digit verification code from your authenticator application.
+              </p>
+            </div>
+
+            <form onSubmit={handleAdminLogin} className="space-y-4 text-left">
+              <div>
+                <label className="block text-xs font-semibold text-slate-300 mb-1.5 text-center">
+                  6-Digit Authenticator Code
+                </label>
+                <input
+                  type="text"
+                  maxLength={6}
+                  placeholder="000000"
+                  value={mfaToken}
+                  onChange={(e) => setMfaToken(e.target.value.replace(/\D/g, ''))}
+                  className="w-full px-4 py-3.5 rounded-xl bg-[var(--bg-primary)] border border-[var(--border-subtle)] text-center text-2xl font-mono tracking-widest text-white placeholder-secondary focus:outline-none focus:border-[var(--brand-accent)]"
+                  autoFocus
+                  required
+                />
+                {errorMsg && <p className="text-xs text-rose-400 mt-2 text-center">{errorMsg}</p>}
+              </div>
+
+              <button
+                type="submit"
+                disabled={isSubmitting || mfaToken.length !== 6}
+                className="w-full py-3.5 rounded-xl btn-metallic text-white font-bold text-xs shadow-lg flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
+              >
+                <Unlock className="w-4 h-4" />
+                <span>{isSubmitting ? 'Verifying Token...' : 'Verify & Enter Portal'}</span>
+              </button>
+
+              <div className="pt-2 flex items-center justify-between text-xs">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAuthFlow('MFA_RECOVERY');
+                    setErrorMsg(null);
+                  }}
+                  className="text-amber-400 hover:underline flex items-center gap-1 cursor-pointer"
+                >
+                  <Key className="w-3.5 h-3.5" />
+                  <span>Use Recovery Code</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAuthFlow('LOGIN');
+                    setMfaToken('');
+                    setErrorMsg(null);
+                  }}
+                  className="text-secondary hover:text-white flex items-center gap-1 cursor-pointer"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                  <span>Sign In Again</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      );
+    }
+
+    // ------------------------------------------------------------------------
+    // STAGE 3B: Subsequent Login — Emergency Recovery Code
+    // ------------------------------------------------------------------------
+    if (authFlow === 'MFA_RECOVERY') {
+      return (
+        <div className="max-w-md mx-auto py-16 space-y-6">
+          <div className="p-8 rounded-3xl bg-[var(--bg-elevated)] border border-amber-500/40 shadow-2xl text-center space-y-6">
+            <div className="w-16 h-16 rounded-full bg-amber-500/10 border border-amber-500/30 text-amber-400 flex items-center justify-center mx-auto">
+              <Key className="w-8 h-8" />
+            </div>
+
+            <div>
+              <h1 className="text-2xl font-extrabold text-white">Emergency Recovery</h1>
+              <p className="text-xs text-secondary mt-1">
+                Enter one of your 16-character single-use emergency recovery codes.
+              </p>
+            </div>
+
+            <form onSubmit={handleAdminLogin} className="space-y-4 text-left">
+              <div>
+                <label className="block text-xs font-semibold text-slate-300 mb-1.5 text-center">
+                  Recovery Code (e.g. A3F8-K9M2-P4R7-W2X9)
+                </label>
+                <input
+                  type="text"
+                  maxLength={19}
+                  placeholder="XXXX-XXXX-XXXX-XXXX"
+                  value={recoveryCode}
+                  onChange={(e) => setRecoveryCode(e.target.value.toUpperCase())}
+                  className="w-full px-4 py-3.5 rounded-xl bg-[var(--bg-primary)] border border-[var(--border-subtle)] text-center text-base font-mono tracking-wider text-white placeholder-secondary focus:outline-none focus:border-[var(--brand-accent)]"
+                  autoFocus
+                  required
+                />
+                {errorMsg && <p className="text-xs text-rose-400 mt-2 text-center">{errorMsg}</p>}
+              </div>
+
+              <button
+                type="submit"
+                disabled={isSubmitting || recoveryCode.replace(/-/g, '').length < 8}
+                className="w-full py-3.5 rounded-xl btn-metallic text-white font-bold text-xs shadow-lg flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
+              >
+                <ShieldCheck className="w-4 h-4 text-emerald-400" />
+                <span>{isSubmitting ? 'Validating Code...' : 'Consume Code & Authenticate'}</span>
+              </button>
+
+              <div className="pt-2 text-center">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAuthFlow('MFA_CHALLENGE');
+                    setRecoveryCode('');
+                    setErrorMsg(null);
+                  }}
+                  className="text-xs text-secondary hover:text-white inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                  <span>Back to Authenticator Code</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      );
+    }
+
+    // ------------------------------------------------------------------------
+    // STAGE 1: Standard Username & Password Login
+    // ------------------------------------------------------------------------
     return (
       <div className="max-w-md mx-auto py-16 space-y-6">
         <div className="p-8 rounded-3xl bg-[var(--bg-elevated)] border border-[var(--border-prominent)] shadow-2xl text-center space-y-6">
@@ -177,7 +693,7 @@ export default function AdminPage() {
           <div>
             <h1 className="text-2xl font-extrabold text-white">Administrator Portal</h1>
             <p className="text-xs text-secondary mt-1">
-              Server-authenticated administrative access. Passcode bypasses have been removed.
+              Multi-factor authenticated administrator access for LIORA Coin.
             </p>
           </div>
 
@@ -225,10 +741,10 @@ export default function AdminPage() {
           <div className="p-3.5 rounded-xl bg-slate-900/60 border border-[var(--border-subtle)] text-[11px] text-slate-400 space-y-1">
             <div className="font-semibold text-slate-200 flex items-center justify-center gap-1.5">
               <ShieldAlert className="w-3.5 h-3.5 text-amber-400" />
-              <span>Role-Based Server Authorization</span>
+              <span>Multi-Factor Authentication Enforced</span>
             </div>
             <p className="text-[10px] text-secondary">
-              All administrative reads and mutations are secured via HttpOnly session tokens and cryptographic role verification. Client-side bypasses (admin123) are permanently revoked.
+              All administrative operations require password verification and RFC 6238 TOTP authenticator validation with single-use replay protection.
             </p>
           </div>
         </div>

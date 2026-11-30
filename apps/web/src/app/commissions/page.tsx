@@ -319,7 +319,7 @@ export default function CommissionsPage() {
                             : 'text-emerald-400'
                         }
                       >
-                        {comm.amount.toLocaleString()} {comm.currency}
+                        {comm.amount.toLocaleString()} {comm.currency === 'OXENIQ' ? 'LIORA' : comm.currency}
                       </span>
                     </td>
 

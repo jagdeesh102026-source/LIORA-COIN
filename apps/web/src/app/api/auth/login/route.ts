@@ -5,9 +5,10 @@ import {
   verifyPassword,
   validateCsrfProtection,
   getSessionCookieOptions,
-  checkLoginRateLimit,
-  recordFailedLoginAttempt,
-  resetLoginRateLimit,
+  getSafeClientIp,
+  checkAccountAndIpRateLimit,
+  recordFailedAccountAndIpAttempt,
+  resetAccountAndIpRateLimit,
   SESSION_COOKIE_NAME,
   LEGACY_SESSION_COOKIE_NAME,
 } from '@/lib/server/adminAuth';
@@ -41,10 +42,9 @@ export async function POST(req: NextRequest) {
 
     const { username, password } = parsed.data;
     const cleanInput = username.trim();
-    const clientIp = req.headers.get('x-forwarded-for') || '127.0.0.1';
-    const rateLimitKey = `${clientIp}:${cleanInput.toLowerCase()}`;
+    const clientIp = getSafeClientIp(req);
 
-    const rateCheck = checkLoginRateLimit(rateLimitKey);
+    const rateCheck = await checkAccountAndIpRateLimit(clientIp, cleanInput);
     if (!rateCheck.allowed) {
       return NextResponse.json(
         {
@@ -63,10 +63,31 @@ export async function POST(req: NextRequest) {
     }
 
     if (!user || !user.passwordHash) {
-      recordFailedLoginAttempt(rateLimitKey);
+      await recordFailedAccountAndIpAttempt(clientIp, cleanInput);
       return NextResponse.json(
         { success: false, error: 'Invalid username or password.' },
         { status: 401 }
+      );
+    }
+
+    // Ordinary investor login MUST reject ADMIN accounts.
+    // Administrator authentication must occur exclusively through /api/auth/admin-login
+    if (user.role === 'ADMIN') {
+      await serverDb.createAuditLog({
+        actorId: user.id,
+        action: 'ADMIN_LOGIN_REJECTED_ON_INVESTOR_ENDPOINT',
+        entity: 'User',
+        entityId: user.id,
+        severity: 'WARNING',
+        metadata: { username: user.username, ip: clientIp },
+      });
+      return NextResponse.json(
+        {
+          success: false,
+          error: 'ADMIN_LOGIN_REQUIRED',
+          message: 'Administrator accounts must sign in exclusively through the dedicated administrator portal.',
+        },
+        { status: 403 }
       );
     }
 
@@ -88,7 +109,7 @@ export async function POST(req: NextRequest) {
     // Verify password against stored scrypt hash
     const isValid = verifyPassword(password, user.passwordHash);
     if (!isValid) {
-      recordFailedLoginAttempt(rateLimitKey);
+      await recordFailedAccountAndIpAttempt(clientIp, cleanInput);
       await serverDb.createAuditLog({
         action: 'LOGIN_FAILED_INVALID_PASSWORD',
         entity: 'User',
@@ -146,26 +167,11 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    resetLoginRateLimit(rateLimitKey);
+    await resetAccountAndIpRateLimit(clientIp, cleanInput);
 
-    // Retrieve linked wallets for user
+    // Retrieve verified linked wallets for user without generating deterministic fake addresses
     const wallets = await serverDb.getWalletsByUserId(user.id);
-    let primaryWallet = wallets[0]?.walletAddress || null;
-
-    if (!primaryWallet) {
-      // Auto-provision deterministic investor wallet if none linked (default to BSC Mainnet 56 in production, 97 in dev)
-      const defaultChainId = process.env.NODE_ENV === 'production' ? 56 : 97;
-      const crypto = require('crypto');
-      const hash = crypto.createHash('sha256').update(`liora:investor:${user.id}`).digest('hex');
-      primaryWallet = '0x' + hash.slice(0, 40);
-      await serverDb.linkVerifiedWallet({
-        walletAddress: primaryWallet,
-        userId: user.id,
-        chainId: defaultChainId,
-        signatureProof: `login_derived_${user.id}`,
-        nonceChallenge: `login_${Date.now()}`,
-      });
-    }
+    const primaryWallet = wallets[0]?.walletAddress || null;
 
     // Create session in PostgreSQL
     const session = await serverDb.createSession(user.id, 24, clientIp);
@@ -178,6 +184,8 @@ export async function POST(req: NextRequest) {
       metadata: { username: user.username, ip: clientIp, primaryWallet },
     });
 
+    // Session identifier is intentionally omitted from JSON response body
+    // Authentication state is preserved strictly via secure HttpOnly cookie
     const response = NextResponse.json({
       success: true,
       message: 'Login successful.',
@@ -189,7 +197,6 @@ export async function POST(req: NextRequest) {
       },
       walletAddress: primaryWallet,
       session: {
-        sessionId: session.sessionIdentifier,
         expiresAt: session.expiresAt,
       },
     });
@@ -201,14 +208,9 @@ export async function POST(req: NextRequest) {
 
     return response;
   } catch (err: any) {
-    if (err.name?.includes('Prisma') || err.message?.includes('database') || err.message?.includes('connect') || err.code?.startsWith('P')) {
-      return NextResponse.json(
-        { success: false, error: 'Our authentication service is temporarily unavailable. Please try again shortly.' },
-        { status: 503 }
-      );
-    }
+    console.error('[Login Service Error]', err);
     return NextResponse.json(
-      { success: false, error: err.message || 'Internal server error during login.' },
+      { success: false, error: 'Authentication service temporarily unavailable. Please try again shortly.' },
       { status: 500 }
     );
   }

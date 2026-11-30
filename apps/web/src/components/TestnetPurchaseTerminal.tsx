@@ -215,13 +215,13 @@ export function TestnetPurchaseTerminal() {
         disabled: true,
         label: 'Preview Mode (On-Chain Writes Disabled)',
         icon: Lock,
-        action: () => {},
+        action: () => { },
       };
     }
 
     if (!isSaleConfigured || isContractPaused || availableInventory === 0n) {
       icon = Lock;
-      action = () => {};
+      action = () => { };
     } else if (rawState.actionType === 'connect') {
       // Connect Testnet Wallet when disconnected
       icon = Wallet;
@@ -232,10 +232,10 @@ export function TestnetPurchaseTerminal() {
       action = () => switchToBscTestnet();
     } else if (txStatus === 'broadcasting' || txStatus === 'confirming') {
       icon = RefreshCw;
-      action = () => {};
+      action = () => { };
     } else if (rawState.disabled) {
       icon = AlertCircle;
-      action = () => {};
+      action = () => { };
     }
 
     return {
@@ -290,9 +290,9 @@ export function TestnetPurchaseTerminal() {
         <p className="text-secondary leading-relaxed">
           This terminal executes testnet purchases on <strong>BNB Smart Chain Testnet (Chain ID 97)</strong> using test BNB (tBNB).
           Tokens received have no monetary value and cannot be exchanged for real funds.
-          Fixed test price: <strong>1 tBNB = 10,000 OXENIQ</strong> (0.0001 tBNB per OXENIQ).{' '}
+          Fixed test price: <strong>1 tBNB = 10,000 LIORA</strong> (0.0001 tBNB per LIORA).{' '}
           <span className="text-amber-300/90">
-            Note: This live testnet contract dispenses legacy OXENIQ testnet tokens; dedicated LIORA contract deployment is pending confirmation.
+            Note: Live BSC Testnet sandbox dispenser executing test LIORA token transfers.
           </span>
         </p>
       </div>
@@ -332,11 +332,10 @@ export function TestnetPurchaseTerminal() {
               type="button"
               disabled={!isSaleConfigured || txStatus === 'broadcasting' || txStatus === 'confirming'}
               onClick={() => setBnbAmount(preset)}
-              className={`px-3 py-1 rounded-lg text-xs font-semibold border transition-all ${
-                bnbAmount === preset
-                  ? 'bg-[var(--brand-accent)] text-white border-[var(--brand-accent)]'
-                  : 'bg-[var(--bg-elevated)] text-secondary border-[var(--border-subtle)] hover:text-white hover:border-[var(--border-accent)]'
-              } disabled:opacity-40 disabled:cursor-not-allowed`}
+              className={`px-3 py-1 rounded-lg text-xs font-semibold border transition-all ${bnbAmount === preset
+                ? 'bg-[var(--brand-accent)] text-white border-[var(--brand-accent)]'
+                : 'bg-[var(--bg-elevated)] text-secondary border-[var(--border-subtle)] hover:text-white hover:border-[var(--border-accent)]'
+                } disabled:opacity-40 disabled:cursor-not-allowed`}
             >
               {preset} tBNB
             </button>
@@ -366,14 +365,14 @@ export function TestnetPurchaseTerminal() {
         <div className="flex justify-between items-center">
           <span className="text-secondary">Fixed Testnet Exchange Rate:</span>
           <span className="text-white font-semibold">
-            1 tBNB = {tokensPerBnb.toLocaleString()} OXENIQ
+            1 tBNB = {tokensPerBnb.toLocaleString()} LIORA
             <span className="text-[10px] text-emerald-400 ml-1.5 font-normal">(On-chain)</span>
           </span>
         </div>
         <div className="flex justify-between items-center">
           <span className="text-secondary">Calculated Token Delivery:</span>
           <span className="text-base font-extrabold text-[var(--brand-accent)]">
-            {isBnbValid ? `${formatTokenBalance(calculatedTokensWei, 18)} OXENIQ` : '0.00 OXENIQ'}
+            {isBnbValid ? `${formatTokenBalance(calculatedTokensWei, 18)} LIORA` : '0.00 LIORA'}
           </span>
         </div>
         <div className="flex justify-between items-center pt-2 border-t border-[var(--border-subtle)]">
@@ -381,10 +380,10 @@ export function TestnetPurchaseTerminal() {
           <span className="text-white font-medium">
             {isSaleConfigured
               ? availableInventory !== null
-                ? `${formatTokenBalance(availableInventory)} OXENIQ`
+                ? `${formatTokenBalance(availableInventory)} LIORA`
                 : isLoadingOnChain
-                ? 'Querying on-chain...'
-                : 'Data unavailable'
+                  ? 'Querying on-chain...'
+                  : 'Data unavailable'
               : 'Awaiting Sale Deployment'}
           </span>
         </div>
@@ -396,9 +395,9 @@ export function TestnetPurchaseTerminal() {
         </div>
         {isConnected && address && (
           <div className="flex justify-between items-center pt-2 border-t border-[var(--border-subtle)]">
-            <span className="text-secondary">Your Current OXENIQ Balance (BSC Testnet):</span>
+            <span className="text-secondary">Your Current LIORA Balance (BSC Testnet):</span>
             <span className="text-emerald-400 font-semibold">
-              {userOxeniqBalance !== null ? `${formatTokenBalance(userOxeniqBalance)} OXENIQ` : '0.00 OXENIQ'}
+              {userOxeniqBalance !== null ? `${formatTokenBalance(userOxeniqBalance)} LIORA` : '0.00 LIORA'}
             </span>
           </div>
         )}
@@ -432,7 +431,7 @@ export function TestnetPurchaseTerminal() {
             <span>Purchase Confirmed On-Chain!</span>
           </div>
           <p className="text-[11px]">
-            {formatTokenBalance(calculatedTokensWei, 18)} OXENIQ has been transferred to your wallet.{' '}
+            {formatTokenBalance(calculatedTokensWei, 18)} LIORA has been transferred to your wallet.{' '}
             <a
               href={`https://testnet.bscscan.com/tx/${txHash}`}
               target="_blank"
@@ -474,11 +473,10 @@ export function TestnetPurchaseTerminal() {
           type="button"
           disabled={buttonState.disabled}
           onClick={buttonState.action}
-          className={`w-full py-3.5 px-4 rounded-xl font-bold text-sm flex items-center justify-center gap-2 transition-all ${
-            buttonState.disabled
-              ? 'bg-slate-800 text-slate-500 border border-slate-700 cursor-not-allowed opacity-60'
-              : 'bg-[var(--brand-accent)] hover:opacity-90 text-white shadow-lg shadow-blue-500/20 cursor-pointer'
-          }`}
+          className={`w-full py-3.5 px-4 rounded-xl font-bold text-sm flex items-center justify-center gap-2 transition-all ${buttonState.disabled
+            ? 'bg-slate-800 text-slate-500 border border-slate-700 cursor-not-allowed opacity-60'
+            : 'bg-[var(--brand-accent)] hover:opacity-90 text-white shadow-lg shadow-blue-500/20 cursor-pointer'
+            }`}
         >
           {React.createElement(buttonState.icon, {
             className: `w-4 h-4 ${txStatus === 'broadcasting' || txStatus === 'confirming' ? 'animate-spin' : ''}`,

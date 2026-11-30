@@ -60,11 +60,13 @@ export async function GET(req: NextRequest) {
         isPrimary: w.isPrimary
       })),
       session: {
-        sessionId: session.sessionIdentifier,
-        expiresAt: session.expiresAt
+        expiresAt: session.expiresAt,
+        sessionType: session.sessionType,
+        isMfaVerified: session.isMfaVerified,
       }
     });
   } catch (err: any) {
-    return NextResponse.json({ error: err.message || 'Internal server error' }, { status: 500 });
+    console.error('[Session Error]', err);
+    return NextResponse.json({ error: 'Failed to verify session' }, { status: 500 });
   }
 }

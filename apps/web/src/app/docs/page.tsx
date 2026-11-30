@@ -146,18 +146,14 @@ function DocsContent() {
           <Card className="space-y-4">
             <div className="flex items-center justify-between pb-3 border-b border-[var(--border-subtle)]">
               <div>
-                <h3 className="text-lg font-bold text-white">OxeniqToken.sol (BEP-20)</h3>
-                <span className="text-xs text-muted font-mono">contracts/OxeniqToken.sol</span>
                 <h3 className="text-lg font-bold text-white">LioraTokenUUPSV1.sol (BEP-20 UUPS Proxy)</h3>
                 <span className="text-xs text-muted font-mono">contracts/upgradeable/LioraTokenUUPSV1.sol</span>
               </div>
-              <Badge status="In Progress" />
               <Badge status="Live" />
             </div>
 
             <p className="text-secondary text-xs leading-relaxed">
-              Conforms strictly to the BEP-20 / ERC-20 standard on BNB Smart Chain. Built using OpenZeppelin v5 verified libraries:
-              Conforms strictly to BEP-20 / ERC-20 standard on BNB Smart Chain via OpenZeppelin v5 UUPS upgradeable proxy:
+              Conforms strictly to the BEP-20 / ERC-20 standard on BNB Smart Chain via OpenZeppelin v5 UUPS upgradeable proxy:
             </p>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
@@ -216,7 +212,7 @@ function DocsContent() {
               <span className="text-white font-bold text-sm">1. Zero Post-Deployment Mint Backdoors</span>
               <p>
                 The token supply is minted strictly within the constructor during deployment.
-                There is no <code>mint()</code> function in <code>OxeniqToken.sol</code>.
+                There is no <code>mint()</code> function in <code>LioraTokenUUPSV1.sol</code>.
                 No owner, compromised private key, or contract admin can ever inflate token supply post-launch.
               </p>
             </div>
@@ -251,26 +247,20 @@ function DocsContent() {
 
           <div className="space-y-4 text-xs text-secondary">
             <p>
-              Integrate Liora Coin (and existing legacy OXENIQ BSC Testnet contracts) into your decentralized application, wallet, or analytics dashboard using standard ERC-20 / BEP-20 interfaces.
               Integrate LIORA into your decentralized application, Web3 wallet, or analytics dashboard using standard ERC-20 / BEP-20 interfaces.
             </p>
 
             <div className="p-4 rounded-xl bg-[var(--bg-elevated)] font-mono space-y-2">
-              <div className="text-muted">// Platform Brand &amp; Legacy Testnet Contract Metadata</div>
-              <div>Brand / Proposed Token: <span className="text-amber-300">&quot;Liora Coin&quot; (&quot;LIORA&quot; — pending on-chain contract deployment)</span></div>
-              <div>Deployed Testnet Contract Name: <span className="text-white">&quot;OXENIQ&quot;</span></div>
-              <div>Deployed Testnet Contract Symbol: <span className="text-white">&quot;OXENIQ&quot;</span></div>
               <div className="text-muted">// Production UUPS Verified Contract Metadata</div>
               <div>Token Name: <span className="text-white">&quot;LIORA&quot;</span></div>
               <div>Token Symbol: <span className="text-white">&quot;LIORA&quot;</span></div>
               <div>Decimals: <span className="text-white">18</span></div>
               <div>Total Supply: <span className="text-white">100,000,000,000 LIORA</span></div>
               <div>Blockchain: <span className="text-white">&quot;BNB Smart Chain&quot;</span></div>
-              <div>Mainnet Chain ID: <span className="text-white">56</span></div>
-              <div>Testnet Chain ID: <span className="text-white">97</span></div>
-              <div>Testnet Proxy Address: <span className="text-amber-300 font-bold">0xC0aecDF4747C61AAbA1963bc90Ca9Fa16EDF16F9</span></div>
               <div>Mainnet Chain ID: <span className="text-white">56 (Strictly Frozen)</span></div>
               <div>Testnet Chain ID: <span className="text-white">97 (Verified Live)</span></div>
+              <div>Mainnet Proxy Address: <span className="text-amber-300 font-bold">0xE7B7fAd9EFDE37b3c9d47216044ECed6f7fd630A</span></div>
+              <div>Testnet Proxy Address: <span className="text-amber-300 font-bold">0xC0aecDF4747C61AAbA1963bc90Ca9Fa16EDF16F9</span></div>
             </div>
 
             <div className="p-4 rounded-xl bg-[var(--bg-elevated)] font-mono space-y-2">

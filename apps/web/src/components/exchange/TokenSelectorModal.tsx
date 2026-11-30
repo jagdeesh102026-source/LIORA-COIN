@@ -130,14 +130,14 @@ export const TokenSelectorModal: React.FC<TokenSelectorModalProps> = ({
                     )}
                     <div>
                       <div className="flex items-center gap-2">
-                        <span className="font-bold text-white text-sm">{t.symbol}</span>
+                        <span className="font-bold text-white text-sm">{t.symbol === 'OXENIQ' ? 'LIORA' : t.symbol}</span>
                         {t.isPrimaryPair && (
                           <span className="px-1.5 py-0.5 rounded text-[10px] bg-blue-500/20 text-blue-400 font-semibold">
                             Primary
                           </span>
                         )}
                       </div>
-                      <span className="text-xs text-secondary">{t.name}</span>
+                      <span className="text-xs text-secondary">{t.symbol === 'OXENIQ' ? 'Liora Coin' : t.name}</span>
                     </div>
                   </div>
 

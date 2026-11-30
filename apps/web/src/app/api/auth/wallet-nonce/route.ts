@@ -60,8 +60,9 @@ export async function GET(req: NextRequest) {
       siweMessage
     });
   } catch (err: any) {
+    console.error('[Wallet Nonce Error]', err);
     return NextResponse.json(
-      { success: false, error: err.message || 'Internal server error generating nonce' },
+      { success: false, error: 'Internal server error generating nonce' },
       { status: 500 }
     );
   }

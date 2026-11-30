@@ -236,7 +236,13 @@ export async function POST(req: NextRequest) {
     }
 
     const now = new Date();
-    const targetAddress = user.wallets[0]?.walletAddress || '0x' + crypto.createHash('sha256').update(`liora:investor:${user.id}`).digest('hex').slice(0, 40);
+    const targetAddress = user.wallets[0]?.walletAddress;
+    if (!targetAddress) {
+      return NextResponse.json(
+        { success: false, error: 'NO_LINKED_WALLET', message: 'Target investor does not have a linked wallet address.' },
+        { status: 400 }
+      );
+    }
     const tokenAmountBaseUnits = parseTokenUnits(amountTokens);
 
     // Fail-Closed Treasury Solvency Pre-check

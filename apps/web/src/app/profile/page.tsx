@@ -118,7 +118,7 @@ export default function ProfilePage() {
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
           <div className="p-3.5 rounded-xl bg-[var(--bg-primary)] border border-[var(--border-subtle)] space-y-1">
             <span className="text-secondary">Registered Email:</span>
-            <div className="font-semibold text-white text-sm">{activeUser?.email || 'trader@oxeniq.com'}</div>
+            <div className="font-semibold text-white text-sm">{activeUser?.email || 'investor@lioracoin.com'}</div>
           </div>
 
           <div className="p-3.5 rounded-xl bg-[var(--bg-primary)] border border-[var(--border-subtle)] space-y-1">

@@ -183,8 +183,8 @@ export class PrismaDatabaseAdapter {
         id: `non_${crypto.randomUUID().slice(0, 8)}`,
         nonce,
         address: cleanAddr,
-        domain: 'oxeniq.network',
-        uri: 'https://oxeniq.network',
+        domain: 'lioracoin.com',
+        uri: 'https://lioracoin.com',
         chainId: 97,
         statement: 'Sign in with Ethereum',
         issuedAt: now,
@@ -281,7 +281,15 @@ export class PrismaDatabaseAdapter {
     return this.mapWallet(wallet);
   }
 
-  public async createSession(userId: string, ttlHours = 24, ipAddress?: string): Promise<TradingBotSessionRecord> {
+  public async createSession(
+    userId: string,
+    ttlHours = 24,
+    ipAddress?: string,
+    options: {
+      sessionType?: 'INVESTOR' | 'ADMIN_ENROLLMENT' | 'ADMIN_MFA_VERIFIED';
+      isMfaVerified?: boolean;
+    } = {}
+  ): Promise<TradingBotSessionRecord> {
     const now = new Date();
     const expires = new Date(now.getTime() + ttlHours * 3600 * 1000);
     const sessionIdentifier = `sess_${crypto.randomBytes(24).toString('hex')}`;
@@ -297,6 +305,9 @@ export class PrismaDatabaseAdapter {
         activatedAt: now,
         expiresAt: expires,
         isRevoked: false,
+        isMfaVerified: options.isMfaVerified ?? false,
+        mfaVerifiedAt: options.isMfaVerified ? now : null,
+        sessionType: options.sessionType ?? 'INVESTOR',
       },
     });
 
@@ -1666,6 +1677,10 @@ export class PrismaDatabaseAdapter {
       isDevelopmentOnly: u.isDevelopmentOnly,
       mfaSecret: u.mfaSecret,
       isMfaEnabled: u.isMfaEnabled,
+      pendingMfaSecret: u.pendingMfaSecret ?? null,
+      pendingMfaExpiresAt: u.pendingMfaExpiresAt ? u.pendingMfaExpiresAt.toISOString() : null,
+      pendingMfaSessionId: u.pendingMfaSessionId ?? null,
+      mfaEnrolledAt: u.mfaEnrolledAt ? u.mfaEnrolledAt.toISOString() : null,
       failedLoginAttempts: u.failedLoginAttempts,
       lockedUntil: u.lockedUntil ? u.lockedUntil.toISOString() : null,
       createdAt: u.createdAt.toISOString(),
@@ -1699,6 +1714,9 @@ export class PrismaDatabaseAdapter {
       isRevoked: s.isRevoked,
       revokedAt: s.revokedAt ? s.revokedAt.toISOString() : null,
       revocationReason: s.revocationReason,
+      isMfaVerified: !!s.isMfaVerified,
+      mfaVerifiedAt: s.mfaVerifiedAt ? s.mfaVerifiedAt.toISOString() : null,
+      sessionType: s.sessionType || (s.isMfaVerified ? 'ADMIN_MFA_VERIFIED' : 'INVESTOR'),
     };
   }
 

@@ -50,14 +50,11 @@ const investorCancelSellSchema = z.object({
   action: z.literal('CANCEL'),
 });
 
-// Re-export maskBankDetails from bankEncryption
-export { maskBankDetails };
-
 /**
  * Helper: Computes exact investor holdings, active vesting locks, pending sell reservations,
  * and available sellable balance without double counting.
  */
-export async function computeInvestorHoldingsAndEligibility(userId: string, tx: any = prisma) {
+async function computeInvestorHoldingsAndEligibility(userId: string, tx: any = prisma) {
   // 1. Total holdings from TokenBalance
   const balanceRecord = await tx.tokenBalance.findFirst({
     where: { userId, tokenSymbol: 'LIORA' },

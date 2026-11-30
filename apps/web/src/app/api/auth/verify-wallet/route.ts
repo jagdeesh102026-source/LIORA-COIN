@@ -6,6 +6,7 @@ import {
   validateCsrfProtection,
   getSessionTokenFromRequest,
   getSessionCookieOptions,
+  getSafeClientIp,
   SESSION_COOKIE_NAME,
   LEGACY_SESSION_COOKIE_NAME
 } from '@/lib/server/adminAuth';
@@ -204,10 +205,11 @@ export async function POST(req: NextRequest) {
       await serverDb.revokeSession(existingSessionToken, 'SESSION_REGENERATION');
     }
 
+    const clientIp = getSafeClientIp(req);
     const session = await serverDb.createSession(
       resolvedUser.id,
       24,
-      req.headers.get('x-forwarded-for') || '127.0.0.1'
+      clientIp
     );
 
     await serverDb.createAuditLog({
@@ -232,7 +234,6 @@ export async function POST(req: NextRequest) {
         verifiedAt: verifiedWallet.verifiedAt
       },
       session: {
-        sessionId: session.sessionIdentifier,
         expiresAt: session.expiresAt
       }
     });
@@ -245,8 +246,9 @@ export async function POST(req: NextRequest) {
 
     return response;
   } catch (err: any) {
+    console.error('[Verify Wallet Error]', err);
     return NextResponse.json(
-      { success: false, error: err.message || 'Internal server error during wallet verification' },
+      { success: false, error: 'Authentication service temporarily unavailable. Please try again shortly.' },
       { status: 500 }
     );
   }

@@ -144,7 +144,7 @@ export const DEFAULT_ACTIVE_USER: DemoUser = {
   id: 'usr_demo_active_01',
   username: 'trader_alex',
   displayName: 'Alex Mercer',
-  email: 'trader@oxeniq.com',
+  email: 'trader@lioracoin.com',
   // Demo credentials purged from source code (production uses server PostgreSQL auth only)
   phone: '+1 (555) 789-0123',
   referralCode: 'OX-789421',
@@ -162,7 +162,7 @@ export const SEED_USERS: DemoUser[] = [
     id: 'usr_admin_01',
     username: 'admin_dan',
     displayName: 'Dan Administrator',
-    email: 'admin@oxeniq.com',
+    email: 'admin@lioracoin.com',
     // Demo credentials purged from source code (production uses server PostgreSQL auth only)
     referralCode: 'OX-GENESIS',
     sponsorCode: null,
@@ -176,7 +176,7 @@ export const SEED_USERS: DemoUser[] = [
     id: 'usr_sponsor_l1',
     username: 'emily_mentor',
     displayName: 'Emily Mentor',
-    email: 'emily.mentor@oxeniq.com',
+    email: 'emily.mentor@lioracoin.com',
     // Demo credentials purged from source code (production uses server PostgreSQL auth only)
     referralCode: 'OX-MASTER7',
     sponsorCode: 'OX-VIP88',
@@ -190,7 +190,7 @@ export const SEED_USERS: DemoUser[] = [
     id: 'usr_sponsor_l2',
     username: 'david_lead',
     displayName: 'David Lead',
-    email: 'david.lead@oxeniq.com',
+    email: 'david.lead@lioracoin.com',
     // Demo credentials purged from source code (production uses server PostgreSQL auth only)
     referralCode: 'OX-VIP88',
     sponsorCode: 'OX-ELITE1',
@@ -204,7 +204,7 @@ export const SEED_USERS: DemoUser[] = [
     id: 'usr_sponsor_l3',
     username: 'sarah_director',
     displayName: 'Sarah Director',
-    email: 'sarah.director@oxeniq.com',
+    email: 'sarah.director@lioracoin.com',
     // Demo credentials purged from source code (production uses server PostgreSQL auth only)
     referralCode: 'OX-ELITE1',
     sponsorCode: 'OX-GENESIS',

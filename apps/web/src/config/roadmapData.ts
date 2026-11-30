@@ -1,4 +1,4 @@
-﻿import { RoadmapMilestone } from '../types';
+import { RoadmapMilestone } from '../types';
 
 export const ROADMAP_DATA: RoadmapMilestone[] = [
   {
@@ -8,7 +8,7 @@ export const ROADMAP_DATA: RoadmapMilestone[] = [
     description: "Establish mathematical models, OpenZeppelin v5 contract design, threat modeling, and formal security specifications.",
     status: "Completed",
     deliverables: [
-      "Standard BEP-20 / ERC-20 contract architecture (OxeniqToken.sol)",
+      "Standard BEP-20 / ERC-20 contract architecture (LioraToken.sol)",
       "Decoupled 70:30 purchase allocation manager (AllocationManager.sol)",
       "Zero fees-on-transfer guardrails for 100% AMM & bridge compatibility",
       "Formal documentation suite & cryptographic security audit framework",

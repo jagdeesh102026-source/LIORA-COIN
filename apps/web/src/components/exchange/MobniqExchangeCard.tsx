@@ -7,14 +7,14 @@ import { BRAND_CONFIG } from '../../config/brandConfig';
 import { TokenSelectorModal } from './TokenSelectorModal';
 import { SwapPreviewModal } from './SwapPreviewModal';
 import { TransactionProgressModal } from './TransactionProgressModal';
-import { 
-  ArrowDownUp, 
-  Settings2, 
-  Sparkles, 
-  ShieldCheck, 
-  Info, 
-  ChevronDown, 
-  Zap, 
+import {
+  ArrowDownUp,
+  Settings2,
+  Sparkles,
+  ShieldCheck,
+  Info,
+  ChevronDown,
+  Zap,
   RefreshCw,
   Lock
 } from 'lucide-react';
@@ -123,11 +123,10 @@ export const MobniqExchangeCard: React.FC<MobniqExchangeCardProps> = ({
 
         <button
           onClick={() => setShowSettings(!showSettings)}
-          className={`p-2 rounded-xl border transition-all ${
-            showSettings
+          className={`p-2 rounded-xl border transition-all ${showSettings
               ? 'bg-[var(--brand-blue)]/20 border-[var(--brand-accent)] text-white'
               : 'bg-[var(--bg-elevated)] border-[var(--border-subtle)] text-secondary hover:text-white'
-          }`}
+            }`}
           title="Exchange Settings"
         >
           <Settings2 className="w-4 h-4" />
@@ -146,11 +145,10 @@ export const MobniqExchangeCard: React.FC<MobniqExchangeCardProps> = ({
               <button
                 key={val}
                 onClick={() => setSlippage(val)}
-                className={`flex-1 py-1.5 rounded-lg text-xs font-bold transition-all ${
-                  slippage === val
+                className={`flex-1 py-1.5 rounded-lg text-xs font-bold transition-all ${slippage === val
                     ? 'bg-[var(--brand-accent)] text-black'
                     : 'bg-[var(--bg-primary)] text-secondary hover:text-white border border-[var(--border-subtle)]'
-                }`}
+                  }`}
               >
                 {val}%
               </button>
@@ -211,7 +209,7 @@ export const MobniqExchangeCard: React.FC<MobniqExchangeCardProps> = ({
                   {fromToken.symbol.slice(0, 3)}
                 </span>
               ))}
-            <span>{fromSymbol}</span>
+            <span>{fromSymbol === 'OXENIQ' ? 'LIORA' : fromSymbol}</span>
             <ChevronDown className="w-3.5 h-3.5 text-secondary" />
           </button>
         </div>
@@ -273,7 +271,7 @@ export const MobniqExchangeCard: React.FC<MobniqExchangeCardProps> = ({
                   {toToken.symbol.slice(0, 3)}
                 </span>
               ))}
-            <span>{toSymbol}</span>
+            <span>{toSymbol === 'OXENIQ' ? 'LIORA' : toSymbol}</span>
             <ChevronDown className="w-3.5 h-3.5 text-secondary" />
           </button>
         </div>
@@ -290,7 +288,7 @@ export const MobniqExchangeCard: React.FC<MobniqExchangeCardProps> = ({
             <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
             <span>Exchange Rate:</span>
             <span className="text-white font-medium">
-              1 {fromSymbol} = {quote.exchangeRate} {toSymbol}
+              1 {fromSymbol === 'OXENIQ' ? 'LIORA' : fromSymbol} = {quote.exchangeRate} {toSymbol === 'OXENIQ' ? 'LIORA' : toSymbol}
             </span>
           </div>
           <button
@@ -309,7 +307,7 @@ export const MobniqExchangeCard: React.FC<MobniqExchangeCardProps> = ({
           <div className="flex items-center justify-between text-secondary">
             <span>Minimum Received</span>
             <span className="text-white font-semibold">
-              {quote.minimumReceived.toLocaleString(undefined, { maximumFractionDigits: 4 })} {toSymbol}
+              {quote.minimumReceived.toLocaleString(undefined, { maximumFractionDigits: 4 })} {toSymbol === 'OXENIQ' ? 'LIORA' : toSymbol}
             </span>
           </div>
 
@@ -365,7 +363,7 @@ export const MobniqExchangeCard: React.FC<MobniqExchangeCardProps> = ({
             disabled
             className="w-full py-4 rounded-2xl bg-rose-950/30 border border-rose-500/40 text-rose-300 font-bold text-sm cursor-not-allowed"
           >
-            Insufficient {fromSymbol} Balance
+            Insufficient {fromSymbol === 'OXENIQ' ? 'LIORA' : fromSymbol} Balance
           </button>
         ) : (
           <button

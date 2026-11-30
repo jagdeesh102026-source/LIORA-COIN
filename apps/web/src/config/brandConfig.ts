@@ -15,7 +15,7 @@ export const BRAND_CONFIG = {
   symbolStatus: 'Proposed (Pending On-Chain Contract Confirmation)',
   tagline: 'Powering the Next Digital Era',
   blockchain: 'BNB Smart Chain',
-  supportEmail: 'support@lioracoin.io',
+  supportEmail: 'support@lioracoin.com',
   copyright: 'Liora Coin Protocol',
   assets: {
     logo: '/assets/liora-logo.png',

@@ -146,7 +146,7 @@ export const MAINNET_ECOSYSTEM_COMPONENTS: EcosystemComponent[] = [
 export const TESTNET_ECOSYSTEM_COMPONENTS: EcosystemComponent[] = [
   {
     id: "bep20-token",
-    name: "OXENIQ BEP-20 Testnet Contract",
+    name: "LIORA BEP-20 Testnet Contract",
     category: "Token",
     status: "Live",
     chain: "BSC Testnet (#97)",
@@ -179,7 +179,7 @@ export const TESTNET_ECOSYSTEM_COMPONENTS: EcosystemComponent[] = [
     contractAddress: BSC_TESTNET_SALE_ADDRESS,
     description: "Fixed-price testnet dispenser facilitating developer integration with test BNB.",
     technicalDetails: [
-      "Fixed test rate: 1 tBNB = 10,000 OXENIQ",
+      "Fixed test rate: 1 tBNB = 10,000 LIORA",
       "Strict network restriction enforcing execution on Chain ID 97 only",
     ],
   },

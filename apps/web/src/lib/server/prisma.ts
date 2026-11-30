@@ -76,6 +76,7 @@ export const pool =
   globalForPrisma.prismaPool ??
   new Pool({
     connectionString: getDatabaseUrl(),
+    options: '-c timezone=UTC',
     max: process.env.NODE_ENV === 'production' ? 20 : 10,
     idleTimeoutMillis: 30000,
     connectionTimeoutMillis: 10000,

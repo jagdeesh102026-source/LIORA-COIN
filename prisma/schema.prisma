@@ -118,6 +118,10 @@ model User {
   isDevelopmentOnly   Boolean        @default(false)
   mfaSecret           String?
   isMfaEnabled        Boolean        @default(false)
+  pendingMfaSecret    String?
+  pendingMfaExpiresAt DateTime?
+  pendingMfaSessionId String?
+  mfaEnrolledAt       DateTime?
   failedLoginAttempts Int            @default(0)
   lockedUntil         DateTime?
   createdAt           DateTime       @default(now())
@@ -127,6 +131,7 @@ model User {
   trial               TradingBotTrial?
   subscriptions       TradingBotSubscription[]
   sessions            TradingBotSession[]
+  recoveryCodes       AdminRecoveryCode[]
   auditLogs           AuditLog[]
   quotes              InvestorQuote[]
   purchaseIntents     PurchaseIntent[]
@@ -188,12 +193,39 @@ model TradingBotSession {
   isRevoked         Boolean   @default(false)
   revokedAt         DateTime?
   revocationReason  String?
+  isMfaVerified     Boolean   @default(false)
+  mfaVerifiedAt     DateTime?
+  sessionType       String    @default("INVESTOR")
 
   user              User      @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId])
   @@index([sessionIdentifier])
   @@map("trading_bot_sessions")
+}
+
+model TotpReplayLog {
+  id        String   @id @default(uuid())
+  userId    String
+  counter   BigInt
+  createdAt DateTime @default(now())
+
+  @@unique([userId, counter])
+  @@index([createdAt])
+  @@map("totp_replay_logs")
+}
+
+model AdminRecoveryCode {
+  id        String    @id @default(uuid())
+  userId    String
+  codeHash  String
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("admin_recovery_codes")
 }
 
 // ============================================================================
@@ -865,4 +897,20 @@ model SettlementIdempotencyKey {
   createdAt      DateTime @default(now())
 
   @@map("settlement_idempotency_keys")
+}
+
+// ============================================================================
+// 12. AUTHENTICATION RATE LIMITING (PERSISTENT & CROSS-WORKER)
+// ============================================================================
+
+model AuthRateLimit {
+  key            String    @id
+  failedAttempts Int       @default(0)
+  firstAttemptAt DateTime  @default(now()) @db.Timestamptz(3)
+  lockedUntil    DateTime? @db.Timestamptz(3)
+  updatedAt      DateTime  @default(now()) @updatedAt @db.Timestamptz(3)
+
+  @@index([lockedUntil])
+  @@index([firstAttemptAt])
+  @@map("auth_rate_limits")
 }

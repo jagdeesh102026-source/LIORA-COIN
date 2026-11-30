@@ -1,10 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
-import crypto from 'crypto';
 import { serverDb, hashPasswordScrypt } from '@/lib/server/db';
 import {
   validateCsrfProtection,
   getSessionCookieOptions,
+  getSafeClientIp,
   SESSION_COOKIE_NAME,
   LEGACY_SESSION_COOKIE_NAME,
 } from '@/lib/server/adminAuth';
@@ -72,25 +72,23 @@ export async function POST(req: NextRequest) {
       accountStatus: 'ACTIVE',
     });
 
-    // Determine primary wallet: user provided, or deterministically generated based on user ID
-    let assignedWallet = walletAddress ? walletAddress.toLowerCase() : null;
-    if (!assignedWallet) {
-      const hash = crypto.createHash('sha256').update(`liora:investor:${user.id}`).digest('hex');
-      assignedWallet = '0x' + hash.slice(0, 40);
+    // Only link a wallet if a verified on-chain address was provided by the user.
+    // Do NOT generate deterministic fake addresses or represent them as valid wallets.
+    let assignedWallet: string | null = null;
+    if (walletAddress) {
+      assignedWallet = walletAddress.toLowerCase();
+      const defaultChainId = process.env.NODE_ENV === 'production' ? 56 : 97;
+      await serverDb.linkVerifiedWallet({
+        walletAddress: assignedWallet,
+        userId: user.id,
+        chainId: defaultChainId,
+        signatureProof: `user_provided_${user.id}`,
+        nonceChallenge: `reg_${Date.now()}`,
+      });
     }
 
-    // Link verified wallet in database (default to BSC Mainnet 56 in production, 97 in dev)
-    const defaultChainId = process.env.NODE_ENV === 'production' ? 56 : 97;
-    await serverDb.linkVerifiedWallet({
-      walletAddress: assignedWallet,
-      userId: user.id,
-      chainId: defaultChainId,
-      signatureProof: `registration_derived_${user.id}`,
-      nonceChallenge: `reg_${Date.now()}`,
-    });
-
     // Create active session
-    const clientIp = req.headers.get('x-forwarded-for') || '127.0.0.1';
+    const clientIp = getSafeClientIp(req);
     const session = await serverDb.createSession(user.id, 24, clientIp);
 
     await serverDb.createAuditLog({
@@ -101,6 +99,8 @@ export async function POST(req: NextRequest) {
       metadata: { username: cleanUsername, walletAddress: assignedWallet, sponsorCode },
     });
 
+    // Session identifier is intentionally omitted from JSON response body
+    // Authentication state is preserved strictly via secure HttpOnly cookie
     const response = NextResponse.json({
       success: true,
       message: 'Investor registration successful.',
@@ -112,7 +112,6 @@ export async function POST(req: NextRequest) {
       },
       walletAddress: assignedWallet,
       session: {
-        sessionId: session.sessionIdentifier,
         expiresAt: session.expiresAt,
       },
     });
@@ -130,14 +129,9 @@ export async function POST(req: NextRequest) {
         { status: 409 }
       );
     }
-    if (err.name?.includes('Prisma') || err.message?.includes('database') || err.message?.includes('connect') || err.code?.startsWith('P')) {
-      return NextResponse.json(
-        { success: false, error: 'Our authentication service is temporarily unavailable. Please try again shortly.' },
-        { status: 503 }
-      );
-    }
+    console.error('[Registration Service Error]', err);
     return NextResponse.json(
-      { success: false, error: err.message || 'Internal server error during registration.' },
+      { success: false, error: 'Authentication service temporarily unavailable. Please try again shortly.' },
       { status: 500 }
     );
   }

@@ -15,6 +15,16 @@ import { NextRequest, NextResponse } from 'next/server';
 import crypto from 'crypto';
 import { serverDb, UserRecord, TradingBotSessionRecord } from './db';
 import { prisma } from './prisma';
+import {
+  verifyTotpToken,
+  verifyAndConsumeTotpTokenPersistent,
+  verifyAndConsumeRecoveryCode,
+} from './totp';
+import {
+  isEncryptedMfaSecret,
+  decryptMfaSecret,
+  encryptMfaSecret,
+} from './mfaEncryption';
 
 export interface AdminAuthResult {
   authorized: boolean;
@@ -27,7 +37,7 @@ export const SESSION_COOKIE_NAME = 'liora_session';
 export const LEGACY_SESSION_COOKIE_NAME = 'liora_bot_session';
 
 // ============================================================================
-// RATE LIMITING (SLIDING WINDOW WITH TEMPORARY LOCKOUT)
+// RATE LIMITING (PERSISTENT POSTGRESQL & ATOMIC CROSS-WORKER ENFORCEMENT)
 // ============================================================================
 
 interface RateLimitBucket {
@@ -41,12 +51,11 @@ const MAX_FAILED_ATTEMPTS = 5;
 const RATE_LIMIT_WINDOW_MS = 15 * 60 * 1000; // 15 minutes
 const LOCKOUT_DURATION_MS = 15 * 60 * 1000; // 15 minutes lockout
 
-export function checkLoginRateLimit(key: string): {
+function checkLoginRateLimitMemory(cleanKey: string): {
   allowed: boolean;
   remainingAttempts: number;
   retryAfterSeconds?: number;
 } {
-  const cleanKey = key.trim().toLowerCase();
   const now = Date.now();
   const bucket = loginRateLimitMap.get(cleanKey);
 
@@ -54,13 +63,11 @@ export function checkLoginRateLimit(key: string): {
     return { allowed: true, remainingAttempts: MAX_FAILED_ATTEMPTS };
   }
 
-  // Check if active lockout exists
   if (bucket.lockedUntil && bucket.lockedUntil > now) {
     const retryAfterSeconds = Math.ceil((bucket.lockedUntil - now) / 1000);
     return { allowed: false, remainingAttempts: 0, retryAfterSeconds };
   }
 
-  // Reset window if expired
   if (now - bucket.firstAttemptAt > RATE_LIMIT_WINDOW_MS) {
     loginRateLimitMap.delete(cleanKey);
     return { allowed: true, remainingAttempts: MAX_FAILED_ATTEMPTS };
@@ -74,12 +81,11 @@ export function checkLoginRateLimit(key: string): {
 
   return {
     allowed: true,
-    remainingAttempts: Math.max(0, MAX_FAILED_ATTEMPTS - bucket.failedAttempts)
+    remainingAttempts: Math.max(0, MAX_FAILED_ATTEMPTS - bucket.failedAttempts),
   };
 }
 
-export function recordFailedLoginAttempt(key: string): void {
-  const cleanKey = key.trim().toLowerCase();
+function recordFailedLoginAttemptMemory(cleanKey: string): void {
   const now = Date.now();
   const bucket = loginRateLimitMap.get(cleanKey);
 
@@ -87,7 +93,7 @@ export function recordFailedLoginAttempt(key: string): void {
     loginRateLimitMap.set(cleanKey, {
       failedAttempts: 1,
       firstAttemptAt: now,
-      lockedUntil: null
+      lockedUntil: null,
     });
   } else {
     bucket.failedAttempts += 1;
@@ -97,8 +103,251 @@ export function recordFailedLoginAttempt(key: string): void {
   }
 }
 
-export function resetLoginRateLimit(key: string): void {
-  loginRateLimitMap.delete(key.trim().toLowerCase());
+/**
+ * Checks authentication rate limit status backed by PostgreSQL with in-memory fallback.
+ * Survives process restarts and synchronizes state across multi-process Passenger workers.
+ */
+export async function checkLoginRateLimit(key: string): Promise<{
+  allowed: boolean;
+  remainingAttempts: number;
+  retryAfterSeconds?: number;
+}> {
+  const cleanKey = key.trim().toLowerCase();
+  const now = Date.now();
+
+  try {
+    const record = await prisma.authRateLimit.findUnique({
+      where: { key: cleanKey },
+    });
+
+    if (!record) {
+      return checkLoginRateLimitMemory(cleanKey);
+    }
+
+    // 1. Check active lockout
+    if (record.lockedUntil && record.lockedUntil.getTime() > now) {
+      const retryAfterSeconds = Math.ceil((record.lockedUntil.getTime() - now) / 1000);
+      return { allowed: false, remainingAttempts: 0, retryAfterSeconds };
+    }
+
+    // 2. Check window expiration (15 minutes)
+    if (now - record.firstAttemptAt.getTime() > RATE_LIMIT_WINDOW_MS) {
+      return { allowed: true, remainingAttempts: MAX_FAILED_ATTEMPTS };
+    }
+
+    // 3. Check if failedAttempts reached limit
+    if (record.failedAttempts >= MAX_FAILED_ATTEMPTS) {
+      const lockedUntilMs = record.lockedUntil ? record.lockedUntil.getTime() : record.firstAttemptAt.getTime() + LOCKOUT_DURATION_MS;
+      if (lockedUntilMs > now) {
+        const retryAfterSeconds = Math.ceil((lockedUntilMs - now) / 1000);
+        return { allowed: false, remainingAttempts: 0, retryAfterSeconds };
+      }
+      return { allowed: true, remainingAttempts: MAX_FAILED_ATTEMPTS };
+    }
+
+    return {
+      allowed: true,
+      remainingAttempts: Math.max(0, MAX_FAILED_ATTEMPTS - record.failedAttempts),
+    };
+  } catch {
+    return checkLoginRateLimitMemory(cleanKey);
+  }
+}
+
+/**
+ * Records a failed authentication attempt with atomic PostgreSQL upsert.
+ * Enforces atomic state mutation across concurrent requests and multi-worker Passenger environments.
+ */
+export async function recordFailedLoginAttempt(key: string): Promise<void> {
+  const cleanKey = key.trim().toLowerCase();
+  recordFailedLoginAttemptMemory(cleanKey);
+
+  try {
+    await prisma.$executeRawUnsafe(`
+      INSERT INTO "auth_rate_limits" ("key", "failedAttempts", "firstAttemptAt", "lockedUntil", "updatedAt")
+      VALUES ($1, 1, NOW(), NULL, NOW())
+      ON CONFLICT ("key") DO UPDATE
+      SET
+        "firstAttemptAt" = CASE
+          WHEN "auth_rate_limits"."lockedUntil" IS NOT NULL AND "auth_rate_limits"."lockedUntil" <= NOW() THEN NOW()
+          WHEN NOW() - "auth_rate_limits"."firstAttemptAt" > INTERVAL '15 minutes' THEN NOW()
+          ELSE "auth_rate_limits"."firstAttemptAt"
+        END,
+        "failedAttempts" = CASE
+          WHEN "auth_rate_limits"."lockedUntil" IS NOT NULL AND "auth_rate_limits"."lockedUntil" <= NOW() THEN 1
+          WHEN NOW() - "auth_rate_limits"."firstAttemptAt" > INTERVAL '15 minutes' THEN 1
+          ELSE "auth_rate_limits"."failedAttempts" + 1
+        END,
+        "lockedUntil" = CASE
+          WHEN "auth_rate_limits"."lockedUntil" IS NOT NULL AND "auth_rate_limits"."lockedUntil" > NOW() THEN "auth_rate_limits"."lockedUntil"
+          WHEN (
+            CASE
+              WHEN "auth_rate_limits"."lockedUntil" IS NOT NULL AND "auth_rate_limits"."lockedUntil" <= NOW() THEN 1
+              WHEN NOW() - "auth_rate_limits"."firstAttemptAt" > INTERVAL '15 minutes' THEN 1
+              ELSE "auth_rate_limits"."failedAttempts" + 1
+            END
+          ) >= 5 THEN NOW() + INTERVAL '15 minutes'
+          ELSE NULL
+        END,
+        "updatedAt" = NOW()
+    `, cleanKey);
+  } catch (err) {
+    console.warn('[RateLimiter] Database upsert fallback to in-memory:', err);
+  }
+}
+
+/**
+ * Resets rate limit counters upon successful authentication in PostgreSQL and memory.
+ */
+export async function resetLoginRateLimit(key: string): Promise<void> {
+  const cleanKey = key.trim().toLowerCase();
+  loginRateLimitMap.delete(cleanKey);
+
+  try {
+    await prisma.authRateLimit.deleteMany({
+      where: { key: cleanKey },
+    });
+  } catch (err) {
+    console.warn('[RateLimiter] Database delete fallback to in-memory:', err);
+  }
+}
+
+/**
+ * Validates IPv4 or IPv6 string syntax to block header injection attacks.
+ */
+function isValidIpAddress(ip: string): boolean {
+  if (!ip || typeof ip !== 'string') return false;
+  const clean = ip.trim();
+  const ipv4Pattern = /^(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)$/;
+  const ipv6Pattern = /^[a-fA-F0-9:]+$/;
+  return ipv4Pattern.test(clean) || (ipv6Pattern.test(clean) && clean.includes(':'));
+}
+
+/**
+ * Verifies if an IP address belongs to trusted proxy infrastructure.
+ * Default trusted proxies include loopback addresses.
+ * Configurable via TRUSTED_PROXIES environment variable (comma-separated).
+ */
+function isTrustedProxy(ip: string): boolean {
+  if (!ip) return false;
+  const clean = ip.trim().toLowerCase();
+
+  // Loopback addresses (Nginx -> Passenger reverse proxy)
+  if (clean === '127.0.0.1' || clean === '::1' || clean === '::ffff:127.0.0.1') {
+    return true;
+  }
+
+  // Parse configurable TRUSTED_PROXIES
+  const envProxies = process.env.TRUSTED_PROXIES;
+  if (envProxies) {
+    const list = envProxies.split(',').map((p) => p.trim().toLowerCase()).filter(Boolean);
+    if (list.includes(clean)) return true;
+  }
+
+  return false;
+}
+
+/**
+ * Extracts a secure client IP address.
+ *
+ * Security Requirements:
+ * - Direct socket remote address is checked first. If the immediate connection does not come from
+ *   a trusted proxy (e.g. direct connection or untrusted peer), forwarding headers are IGNORED.
+ * - When behind a trusted proxy (Nginx / Passenger on AlmaLinux 8.10):
+ *   - Evaluates X-Real-IP if set by Nginx (most direct, single-hop overwrite).
+ *   - Traverses X-Forwarded-For from RIGHT to LEFT, discarding trusted proxy hops until reaching
+ *     the first untrusted IP (the genuine client IP). Leftmost spoofed hops injected by the client
+ *     are never blindly trusted.
+ * - Validates strict IPv4 / IPv6 syntax to prevent header injection attacks.
+ */
+export function getSafeClientIp(req: NextRequest): string {
+  // If Next.js runtime provides socket IP (req.ip), check if immediate connection is from a trusted proxy
+  const socketIp = (req as any).ip?.trim();
+  if (socketIp && isValidIpAddress(socketIp) && !isTrustedProxy(socketIp)) {
+    // Untrusted direct connection: client bypassed reverse proxy or connected directly.
+    // DO NOT trust any forwarding headers! Return the socket IP directly.
+    return socketIp;
+  }
+
+  // 1. Direct proxy header set by Nginx via `proxy_set_header X-Real-IP $remote_addr;`
+  const realIp = req.headers.get('x-real-ip')?.trim();
+  if (realIp && isValidIpAddress(realIp) && !isTrustedProxy(realIp)) {
+    return realIp;
+  }
+
+  // 2. X-Forwarded-For: traverse from rightmost (last proxy hop) backwards to find first untrusted IP
+  const forwardedFor = req.headers.get('x-forwarded-for')?.trim();
+  if (forwardedFor) {
+    const hops = forwardedFor.split(',').map((h) => h.trim()).filter(Boolean);
+    for (let i = hops.length - 1; i >= 0; i--) {
+      const hop = hops[i];
+      if (isValidIpAddress(hop)) {
+        // If this hop is not a trusted proxy, it is the true client IP!
+        if (!isTrustedProxy(hop)) {
+          return hop;
+        }
+      }
+    }
+    // If all hops were trusted proxies (e.g. internal health check from 127.0.0.1), use the last hop
+    if (hops.length > 0 && isValidIpAddress(hops[hops.length - 1])) {
+      return hops[hops.length - 1];
+    }
+  }
+
+  if (realIp && isValidIpAddress(realIp)) {
+    return realIp;
+  }
+
+  if (socketIp && isValidIpAddress(socketIp)) {
+    return socketIp;
+  }
+
+  return '127.0.0.1';
+}
+
+/**
+ * Dual Rate Limiter: Enforces simultaneous rate limits on BOTH client IP and Account Username.
+ * Prevents attackers from rotating spoofed X-Forwarded-For headers to brute-force a single account.
+ */
+export async function checkAccountAndIpRateLimit(
+  ip: string,
+  username: string
+): Promise<{
+  allowed: boolean;
+  remainingAttempts: number;
+  retryAfterSeconds?: number;
+}> {
+  const ipKey = `ip:${ip.toLowerCase()}`;
+  const userKey = `user:${username.trim().toLowerCase()}`;
+
+  const ipStatus = await checkLoginRateLimit(ipKey);
+  if (!ipStatus.allowed) {
+    return ipStatus;
+  }
+
+  const userStatus = await checkLoginRateLimit(userKey);
+  if (!userStatus.allowed) {
+    return userStatus;
+  }
+
+  return {
+    allowed: true,
+    remainingAttempts: Math.min(ipStatus.remainingAttempts, userStatus.remainingAttempts),
+  };
+}
+
+export async function recordFailedAccountAndIpAttempt(ip: string, username: string): Promise<void> {
+  await Promise.all([
+    recordFailedLoginAttempt(`ip:${ip.toLowerCase()}`),
+    recordFailedLoginAttempt(`user:${username.trim().toLowerCase()}`),
+  ]);
+}
+
+export async function resetAccountAndIpRateLimit(ip: string, username: string): Promise<void> {
+  await Promise.all([
+    resetLoginRateLimit(`ip:${ip.toLowerCase()}`),
+    resetLoginRateLimit(`user:${username.trim().toLowerCase()}`),
+  ]);
 }
 
 // ============================================================================
@@ -284,7 +533,14 @@ export async function getAuthenticatedUser(
   return { user, session };
 }
 
-export async function requireAdmin(req: NextRequest): Promise<AdminAuthResult> {
+export interface RequireAdminOptions {
+  allowMfaEnrollment?: boolean;
+}
+
+export async function requireAdmin(
+  req: NextRequest,
+  options: RequireAdminOptions = {}
+): Promise<AdminAuthResult> {
   // CSRF validation for mutating requests
   const csrfCheck = validateCsrfProtection(req);
   if (!csrfCheck.valid) {
@@ -316,7 +572,7 @@ export async function requireAdmin(req: NextRequest): Promise<AdminAuthResult> {
       metadata: {
         forgedHeader,
         url: req.url,
-        ip: req.headers.get('x-forwarded-for') || 'unknown'
+        ip: getSafeClientIp(req)
       }
     });
     return {
@@ -376,6 +632,95 @@ export async function requireAdmin(req: NextRequest): Promise<AdminAuthResult> {
     };
   }
 
+  // Ensure active account status
+  if (auth.user.accountStatus !== 'ACTIVE') {
+    return {
+      authorized: false,
+      user: auth.user,
+      session: auth.session,
+      response: NextResponse.json(
+        {
+          success: false,
+          error: 'ACCOUNT_INACTIVE',
+          message: `Administrator account is ${auth.user.accountStatus.toLowerCase()}. Access denied.`
+        },
+        { status: 403 }
+      )
+    };
+  }
+
+  // 1. Enrollment-only endpoints (e.g. GET/POST /api/auth/mfa)
+  if (options.allowMfaEnrollment) {
+    if (auth.session.sessionType !== 'ADMIN_ENROLLMENT' && auth.session.sessionType !== 'ADMIN_MFA_VERIFIED') {
+      return {
+        authorized: false,
+        user: auth.user,
+        session: auth.session,
+        response: NextResponse.json(
+          {
+            success: false,
+            error: 'UNAUTHORIZED_ENROLLMENT_SESSION',
+            message: 'A valid administrator enrollment authorization is required to access MFA setup.'
+          },
+          { status: 403 }
+        )
+      };
+    }
+
+    // Prevent already-enrolled administrators from accessing initial enrollment setup
+    if (auth.user.isMfaEnabled && auth.session.sessionType === 'ADMIN_ENROLLMENT') {
+      return {
+        authorized: false,
+        user: auth.user,
+        session: auth.session,
+        response: NextResponse.json(
+          {
+            success: false,
+            error: 'MFA_ALREADY_CONFIGURED',
+            message: 'Multi-factor authentication is already configured for this administrator account. Reconfiguration requires secure reauthentication.'
+          },
+          { status: 403 }
+        )
+      };
+    }
+
+    return {
+      authorized: true,
+      user: auth.user,
+      session: auth.session
+    };
+  }
+
+  // 2. All unrestricted administrator endpoints:
+  // Strictly enforce session-level MFA assurance: session MUST be ADMIN_MFA_VERIFIED with isMfaVerified === true
+  if (!auth.session.isMfaVerified || auth.session.sessionType !== 'ADMIN_MFA_VERIFIED') {
+    await serverDb.createAuditLog({
+      actorId: auth.user.id,
+      action: 'ADMIN_ACCESS_DENIED_MFA_ASSURANCE_MISSING',
+      entity: 'AdminAuth',
+      severity: 'WARNING',
+      metadata: {
+        sessionType: auth.session.sessionType,
+        isMfaVerified: auth.session.isMfaVerified,
+        url: req.url
+      }
+    });
+
+    return {
+      authorized: false,
+      user: auth.user,
+      session: auth.session,
+      response: NextResponse.json(
+        {
+          success: false,
+          error: 'MFA_REQUIRED',
+          message: 'Multi-factor authentication (MFA) verification is required for this session to access administrative resources.'
+        },
+        { status: 403 }
+      )
+    };
+  }
+
   return {
     authorized: true,
     user: auth.user,
@@ -389,20 +734,32 @@ export async function requireAdmin(req: NextRequest): Promise<AdminAuthResult> {
 
 export interface VerifyAdminOptions {
   mfaToken?: string;
+  recoveryCode?: string;
   clientIp?: string;
+}
+
+export interface VerifyAdminResult {
+  user: UserRecord | null;
+  error?: string;
+  retryAfterSeconds?: number;
+  mfaRequired?: boolean;
+  mfaEnrollmentRequired?: boolean;
+  isMfaVerified?: boolean;
+  sessionType?: 'ADMIN_ENROLLMENT' | 'ADMIN_MFA_VERIFIED';
 }
 
 export async function verifyAdminCredentialsDetailed(
   username: string,
   passcodeOrSecret: string,
   options: VerifyAdminOptions = {}
-): Promise<{ user: UserRecord | null; error?: string; retryAfterSeconds?: number }> {
+): Promise<VerifyAdminResult> {
   const cleanUsername = username.trim().toLowerCase();
   const cleanSecret = passcodeOrSecret.trim();
+  const clientIp = options.clientIp || '127.0.0.1';
 
-  // Rate limit key combines client IP and username to mitigate distributed brute force
-  const rateLimitKey = `${options.clientIp || '127.0.0.1'}:${cleanUsername}`;
-  const rateLimitStatus = checkLoginRateLimit(rateLimitKey);
+  // Rate limit check: Enforces dual limits on BOTH client IP and Account Username
+  // Prevents rotating spoofed X-Forwarded-For headers from bypassing account brute-force protection
+  const rateLimitStatus = await checkAccountAndIpRateLimit(clientIp, cleanUsername);
 
   if (!rateLimitStatus.allowed) {
     return {
@@ -420,8 +777,8 @@ export async function verifyAdminCredentialsDetailed(
         where: {
           action: 'ADMIN_LOGIN_FAILED_INVALID_CREDENTIALS',
           metadata: {
-            path: ['rateLimitKey'],
-            equals: rateLimitKey,
+            path: ['usernameAttempt'],
+            equals: cleanUsername,
           },
           createdAt: { gte: fifteenMinAgo },
         },
@@ -440,7 +797,7 @@ export async function verifyAdminCredentialsDetailed(
 
   // Reject permanently banned default development passcodes
   if (cleanSecret === 'admin123' || cleanSecret.toLowerCase() === 'oxeniq' || cleanSecret.toLowerCase() === 'oxeniqdemo2026!') {
-    recordFailedLoginAttempt(rateLimitKey);
+    await recordFailedAccountAndIpAttempt(clientIp, cleanUsername);
     return { user: null, error: 'INVALID_CREDENTIALS' };
   }
 
@@ -450,7 +807,7 @@ export async function verifyAdminCredentialsDetailed(
 
   const user = await serverDb.findUserByUsername(cleanUsername);
   if (!user || user.role !== 'ADMIN' || user.accountStatus !== 'ACTIVE') {
-    recordFailedLoginAttempt(rateLimitKey);
+    await recordFailedAccountAndIpAttempt(clientIp, cleanUsername);
     return { user: null, error: 'INVALID_CREDENTIALS' };
   }
 
@@ -473,42 +830,79 @@ export async function verifyAdminCredentialsDetailed(
         entity: 'User',
         entityId: user.id,
         severity: 'CRITICAL',
-        metadata: { usernameAttempt: cleanUsername, ip: options.clientIp || 'unknown' }
+        metadata: { usernameAttempt: cleanUsername, ip: clientIp }
       });
       return { user: null, error: 'DEVELOPMENT_ACCOUNT_PROHIBITED' };
     }
   }
 
-  // Verify password strictly via scrypt hash, or high-entropy server ADMIN_SECRET env variable
-  const serverAdminSecret = process.env.ADMIN_SECRET || process.env.ADMIN_CONSOLE_PASSWORD;
-  const isMatchServerSecret = serverAdminSecret
-    ? serverAdminSecret.startsWith('scrypt:')
-      ? verifyPassword(cleanSecret, serverAdminSecret)
-      : serverAdminSecret.length >= 12 && timingSafeCompare(cleanSecret, serverAdminSecret)
-    : false;
-  const isMatchUserPassword = user.passwordHash ? verifyPassword(cleanSecret, user.passwordHash) : false;
-
-  if (!isMatchServerSecret && !isMatchUserPassword) {
-    recordFailedLoginAttempt(rateLimitKey);
+  // Verify password strictly against individual stored Scrypt password hash
+  // Shared password bypasses (ADMIN_SECRET, ADMIN_CONSOLE_PASSWORD) have been permanently removed
+  if (!user.passwordHash || !verifyPassword(cleanSecret, user.passwordHash)) {
+    await recordFailedAccountAndIpAttempt(clientIp, cleanUsername);
     return { user: null, error: 'INVALID_CREDENTIALS' };
   }
 
-  // MFA verification hook (MFA-ready architecture)
-  if (user.isMfaEnabled) {
-    if (!options.mfaToken) {
-      return { user: null, error: 'MFA_REQUIRED' };
+  // Check if admin has already completed MFA enrollment
+  if (user.isMfaEnabled && user.mfaSecret) {
+    // If neither OTP nor recovery code is supplied, signal MFA challenge
+    if (!options.mfaToken && !options.recoveryCode) {
+      return { user, error: 'MFA_REQUIRED', mfaRequired: true };
     }
-    // Validate MFA token against user's mfaSecret
-    const isMfaValid = timingSafeCompare(options.mfaToken.trim(), user.mfaSecret || '');
-    if (!isMfaValid) {
-      recordFailedLoginAttempt(rateLimitKey);
-      return { user: null, error: 'INVALID_MFA_TOKEN' };
+
+    // A. Single-use Emergency Recovery Code path
+    if (options.recoveryCode) {
+      const recResult = await verifyAndConsumeRecoveryCode(user.id, options.recoveryCode);
+      if (!recResult.valid) {
+        await recordFailedAccountAndIpAttempt(clientIp, cleanUsername);
+        return { user: null, error: 'INVALID_RECOVERY_CODE' };
+      }
+
+      await serverDb.createAuditLog({
+        actorId: user.id,
+        action: 'ADMIN_MFA_RECOVERY_CODE_CONSUMED',
+        entity: 'User',
+        entityId: user.id,
+        severity: 'WARNING',
+        metadata: { username: cleanUsername, ip: clientIp }
+      });
+
+      await resetAccountAndIpRateLimit(clientIp, cleanUsername);
+      return {
+        user,
+        isMfaVerified: true,
+        sessionType: 'ADMIN_MFA_VERIFIED'
+      };
+    }
+
+    // B. Standard RFC 6238 TOTP with persistent single-use replay protection
+    if (options.mfaToken) {
+      const totpResult = await verifyAndConsumeTotpTokenPersistent(user.mfaSecret, options.mfaToken, {
+        userId: user.id
+      });
+
+      if (!totpResult.valid) {
+        await recordFailedAccountAndIpAttempt(clientIp, cleanUsername);
+        return { user: null, error: totpResult.error || 'INVALID_MFA_TOKEN' };
+      }
+
+      await resetAccountAndIpRateLimit(clientIp, cleanUsername);
+      return {
+        user,
+        isMfaVerified: true,
+        sessionType: 'ADMIN_MFA_VERIFIED'
+      };
     }
   }
 
-  // Reset rate limiting on successful login
-  resetLoginRateLimit(rateLimitKey);
-  return { user };
+  // If administrator has NOT completed MFA setup yet, issue short-lived enrollment authorization
+  await resetAccountAndIpRateLimit(clientIp, cleanUsername);
+  return {
+    user,
+    mfaEnrollmentRequired: true,
+    isMfaVerified: false,
+    sessionType: 'ADMIN_ENROLLMENT'
+  };
 }
 
 export async function verifyAdminCredentials(

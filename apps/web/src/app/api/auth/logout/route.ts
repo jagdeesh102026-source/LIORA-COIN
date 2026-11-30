@@ -39,6 +39,7 @@ export async function POST(req: NextRequest) {
 
     return response;
   } catch (err: any) {
-    return NextResponse.json({ error: err.message || 'Logout failed' }, { status: 500 });
+    console.error('[Logout Error]', err);
+    return NextResponse.json({ error: 'Logout failed' }, { status: 500 });
   }
 }

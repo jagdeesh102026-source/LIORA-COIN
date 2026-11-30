@@ -78,7 +78,7 @@ export function validateBnbBalance(
 }
 
 /**
- * Validates whether sale contract has sufficient OXENIQ inventory to fulfill requested delivery.
+ * Validates whether sale contract has sufficient LIORA inventory to fulfill requested delivery.
  */
 export function validateSaleInventory(
   calculatedTokensWei: bigint,

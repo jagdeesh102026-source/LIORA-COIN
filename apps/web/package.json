@@ -1,7 +1,7 @@
 {
   "name": "oxeniq-web",
   "version": "1.0.0",
-  "description": "OXENIQ Web3 Portal & Token Ecosystem Interface",
+  "description": "LIORA Web3 Portal & Token Ecosystem Interface",
   "private": true,
   "scripts": {
     "dev": "next dev",
@@ -14,10 +14,12 @@
   "dependencies": {
     "@prisma/adapter-pg": "^7.10.1",
     "@prisma/client": "^7.10.1",
+    "@types/qrcode": "^1.5.6",
     "lucide-react": "^1.55.0",
     "next": "16.4.6",
     "oxeniq-ecosystem": "file:../..",
     "pg": "^8.23.1",
+    "qrcode": "^1.5.4",
     "react": "19.3.0",
     "react-dom": "19.3.0",
     "viem": "^2.21.0",

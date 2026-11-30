@@ -104,6 +104,10 @@ export interface UserRecord {
   isDevelopmentOnly: boolean;
   mfaSecret: string | null;
   isMfaEnabled: boolean;
+  pendingMfaSecret?: string | null;
+  pendingMfaExpiresAt?: string | null;
+  pendingMfaSessionId?: string | null;
+  mfaEnrolledAt?: string | null;
   failedLoginAttempts: number;
   lockedUntil: string | null;
   createdAt: string;
@@ -147,6 +151,9 @@ export interface TradingBotSessionRecord {
   isRevoked: boolean;
   revokedAt: string | null;
   revocationReason: string | null;
+  isMfaVerified: boolean;
+  mfaVerifiedAt: string | null;
+  sessionType: 'INVESTOR' | 'ADMIN_ENROLLMENT' | 'ADMIN_MFA_VERIFIED';
 }
 
 export interface PurchaseIntentRecord {
@@ -416,7 +423,7 @@ export class ServerDatabase {
       const alex: UserRecord = {
         id: 'usr_alex_001',
         username: 'trader_alex',
-        email: 'alex@oxeniq.network',
+        email: 'alex@lioracoin.com',
         passwordHash: hashPasswordScrypt('OxeniqDemo2026!'),
         role: 'TRADER',
         accountStatus: 'ACTIVE',
@@ -432,7 +439,7 @@ export class ServerDatabase {
       const dan: UserRecord = {
         id: 'usr_dan_002',
         username: 'admin_dan',
-        email: 'dan@oxeniq.network',
+        email: 'dan@lioracoin.com',
         passwordHash: hashPasswordScrypt('OxeniqDemo2026!'),
         role: 'ADMIN',
         accountStatus: 'ACTIVE',
@@ -687,8 +694,8 @@ export class ServerDatabase {
       id: `non_${crypto.randomUUID().slice(0, 8)}`,
       nonce,
       address: cleanAddr,
-      domain: 'oxeniq.network',
-      uri: 'https://oxeniq.network',
+      domain: 'lioracoin.com',
+      uri: 'https://lioracoin.com',
       chainId: 97,
       statement: 'Sign in with Ethereum',
       issuedAt: now.toISOString(),
@@ -763,7 +770,15 @@ export class ServerDatabase {
   // SESSION REPOSITORY
   // =========================================================================
 
-  public async createSession(userId: string, ttlHours = 24, ipAddress?: string): Promise<TradingBotSessionRecord> {
+  public async createSession(
+    userId: string,
+    ttlHours = 24,
+    ipAddress?: string,
+    options: {
+      sessionType?: 'INVESTOR' | 'ADMIN_ENROLLMENT' | 'ADMIN_MFA_VERIFIED';
+      isMfaVerified?: boolean;
+    } = {}
+  ): Promise<TradingBotSessionRecord> {
     const now = new Date();
     const expires = new Date(now.getTime() + ttlHours * 3600 * 1000);
     const sessionIdentifier = `sess_${crypto.randomBytes(24).toString('hex')}`;
@@ -781,6 +796,9 @@ export class ServerDatabase {
       isRevoked: false,
       revokedAt: null,
       revocationReason: null,
+      isMfaVerified: options.isMfaVerified ?? false,
+      mfaVerifiedAt: options.isMfaVerified ? now.toISOString() : null,
+      sessionType: options.sessionType ?? 'INVESTOR',
     };
 
     this.sessions.set(sessionIdentifier, session);
