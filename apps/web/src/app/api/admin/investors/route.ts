@@ -39,10 +39,17 @@ function parseBigIntSafe(val: any): bigint {
   }
 }
 
+function csvCell(val: unknown): string {
+  const s = String(val ?? '');
+  const safe = /^[=+\-@\t\r]/.test(s) ? `'${s}` : s;
+  return `"${safe.replace(/"/g, '""')}"`;
+}
+
 /**
  * GET /api/admin/investors
  * Strictly requires server-side administrator session.
  * Returns authoritative investor accounts, verified balances, and financial stats from PostgreSQL.
+ * Supports search (?q=), filtering (?status=&role=), pagination (?page=&pageSize=), and ?export=csv.
  */
 export async function GET(req: NextRequest) {
   try {
@@ -53,24 +60,36 @@ export async function GET(req: NextRequest) {
 
     const { searchParams } = new URL(req.url);
     const searchQuery = (searchParams.get('q') || '').trim().toLowerCase();
+    const statusFilter = (searchParams.get('status') || 'ALL').trim().toUpperCase();
+    const roleFilter = (searchParams.get('role') || 'ALL').trim().toUpperCase();
+    const exportFormat = (searchParams.get('export') || '').trim().toLowerCase();
+    const page = Math.max(1, parseInt(searchParams.get('page') || '1', 10) || 1);
+    const pageSize = Math.min(100, Math.max(1, parseInt(searchParams.get('pageSize') || '20', 10) || 20));
+
+    const whereClause: any = {};
+    if (searchQuery) {
+      whereClause.OR = [
+        { username: { contains: searchQuery, mode: 'insensitive' } },
+        { email: { contains: searchQuery, mode: 'insensitive' } },
+        { wallets: { some: { walletAddress: { contains: searchQuery, mode: 'insensitive' } } } },
+      ];
+    }
+    if (statusFilter !== 'ALL') {
+      whereClause.accountStatus = statusFilter;
+    }
+    if (roleFilter === 'USER' || roleFilter === 'ADMIN') {
+      whereClause.role = roleFilter;
+    }
 
     // Fetch investors from PostgreSQL
     const users = await prisma.user.findMany({
-      where: searchQuery
-        ? {
-            OR: [
-              { username: { contains: searchQuery, mode: 'insensitive' } },
-              { email: { contains: searchQuery, mode: 'insensitive' } },
-              { wallets: { some: { walletAddress: { contains: searchQuery, mode: 'insensitive' } } } },
-            ],
-          }
-        : undefined,
+      where: Object.keys(whereClause).length > 0 ? whereClause : undefined,
       include: {
         wallets: true,
         balances: true,
       },
       orderBy: { createdAt: 'desc' },
-      take: 100,
+      take: 1000,
     });
 
     // Fetch all custodial allocations to cross-reference
@@ -176,15 +195,67 @@ export async function GET(req: NextRequest) {
     const totalConfirmedFormatted = formatTokenWithCommas(totalConfirmedAllTokens);
     const totalPendingFormatted = formatTokenWithCommas(totalPendingAllTokens);
 
+    if (exportFormat === 'csv') {
+      const headers = [
+        'User ID',
+        'Username',
+        'Email',
+        'Role',
+        'Account Status',
+        'Registered At (UTC)',
+        'Primary Wallet',
+        'Confirmed LIORA',
+        'Pending LIORA',
+        'Available LIORA',
+        'Total Paid INR',
+        'Allocations Count',
+      ];
+      const rows = investorList.map((inv) => [
+        csvCell(inv.id),
+        csvCell(inv.username),
+        csvCell(inv.email || ''),
+        csvCell(inv.role),
+        csvCell(inv.accountStatus),
+        csvCell(new Date(inv.createdAt).toISOString()),
+        csvCell(inv.wallets[0]?.address || ''),
+        csvCell(inv.confirmedTokensFormatted),
+        csvCell(inv.pendingTokensFormatted),
+        csvCell(inv.availableTokensFormatted),
+        csvCell(inv.totalPaidINR),
+        csvCell(inv.allocationsCount),
+      ].join(','));
+
+      const csvBody = [headers.map(csvCell).join(','), ...rows].join('\r\n');
+      return new NextResponse(csvBody, {
+        status: 200,
+        headers: {
+          'Content-Type': 'text/csv; charset=utf-8',
+          'Content-Disposition': 'attachment; filename="liora-investors-readonly.csv"',
+          'Cache-Control': 'no-store',
+        },
+      });
+    }
+
+    const totalCount = investorList.length;
+    const totalPages = Math.max(1, Math.ceil(totalCount / pageSize));
+    const safePage = Math.min(page, totalPages);
+    const paginatedInvestors = investorList.slice((safePage - 1) * pageSize, safePage * pageSize);
+
     return NextResponse.json({
       success: true,
       stats: {
-        totalInvestors: users.length,
+        totalInvestors: totalCount,
         totalConfirmedAllocatedTokens: totalConfirmedFormatted,
         totalPendingTokens: totalPendingFormatted,
         totalCollectedINR: totalConfirmedINR,
       },
-      investors: investorList,
+      pagination: {
+        page: safePage,
+        pageSize,
+        totalCount,
+        totalPages,
+      },
+      investors: paginatedInvestors,
     });
   } catch (err: any) {
     const sanitized = sanitizeFinancialApiError(err, 'Failed to retrieve investor directory.');

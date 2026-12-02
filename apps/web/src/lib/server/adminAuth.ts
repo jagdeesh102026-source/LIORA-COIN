@@ -149,7 +149,23 @@ export async function checkLoginRateLimit(key: string): Promise<{
       allowed: true,
       remainingAttempts: Math.max(0, MAX_FAILED_ATTEMPTS - record.failedAttempts),
     };
-  } catch {
+  } catch (err: any) {
+    // Fail closed when PostgreSQL is unavailable in production or when database persistence is active.
+    // An attacker cannot bypass rate limits by overwhelming or disconnecting the database.
+    const isDbEnforced =
+      process.env.NODE_ENV === 'production' ||
+      process.env.OXENIQ_ENV === 'production' ||
+      process.env.OXENIQ_PERSISTENCE_MODE === 'postgres' ||
+      Boolean(process.env.DATABASE_URL);
+
+    if (isDbEnforced) {
+      console.error(`[RateLimiter] Database rate limiting check failed for key "${cleanKey}". Failing closed for security.`);
+      return {
+        allowed: false,
+        remainingAttempts: 0,
+        retryAfterSeconds: 60,
+      };
+    }
     return checkLoginRateLimitMemory(cleanKey);
   }
 }
@@ -851,6 +867,9 @@ export async function verifyAdminCredentialsDetailed(
     }
 
     // A. Single-use Emergency Recovery Code path
+    // Recovery codes must NOT directly grant unrestricted administrator access.
+    // Instead, consuming a recovery code invalidates existing MFA, resets the secret,
+    // and forces immediate re-enrollment within a short-lived (10m) ADMIN_ENROLLMENT session.
     if (options.recoveryCode) {
       const recResult = await verifyAndConsumeRecoveryCode(user.id, options.recoveryCode);
       if (!recResult.valid) {
@@ -867,11 +886,24 @@ export async function verifyAdminCredentialsDetailed(
         metadata: { username: cleanUsername, ip: clientIp }
       });
 
+      // Clear existing MFA configuration so administrator must re-enroll their new authenticator device
+      await prisma.user.update({
+        where: { id: user.id },
+        data: {
+          isMfaEnabled: false,
+          mfaSecret: null,
+          pendingMfaSecret: null,
+          pendingMfaExpiresAt: null,
+          pendingMfaSessionId: null,
+        },
+      });
+
       await resetAccountAndIpRateLimit(clientIp, cleanUsername);
       return {
         user,
-        isMfaVerified: true,
-        sessionType: 'ADMIN_MFA_VERIFIED'
+        mfaEnrollmentRequired: true,
+        isMfaVerified: false,
+        sessionType: 'ADMIN_ENROLLMENT'
       };
     }
 

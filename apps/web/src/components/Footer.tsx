@@ -31,9 +31,9 @@ export const Footer: React.FC = () => {
                 <li><Link href="/trading-bot" className="hover:text-white transition-colors text-amber-300/90 font-medium">Trading Bot</Link></li>
               )}
               <li><Link href="/buy" className="hover:text-white transition-colors">Token Purchases (INR)</Link></li>
-              <li><Link href="/ecosystem" className="hover:text-white transition-colors">Components</Link></li>
-              <li><Link href="/token" className="hover:text-white transition-colors">Tokenomics</Link></li>
+              <li><Link href="/exchange" className="hover:text-white transition-colors">Exchange &amp; Markets</Link></li>
               <li><Link href="/swap" className="hover:text-white transition-colors">DEX Swap Terminal</Link></li>
+              <li><Link href="/ecosystem" className="hover:text-white transition-colors">Components</Link></li>
               <li><Link href="/cross-chain" className="hover:text-white transition-colors">Cross-Chain Architecture</Link></li>
             </ul>
           </div>

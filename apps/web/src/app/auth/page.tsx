@@ -75,6 +75,9 @@ export default function AuthPage() {
         const params = new URLSearchParams(window.location.search);
         const ref = params.get('ref');
         if (ref && isMounted) setRegSponsor(ref);
+        if (params.get('expired') === '1' && isMounted) {
+          setErrorMessage('Your session has expired. Please sign in again to continue.');
+        }
       }
     }
 

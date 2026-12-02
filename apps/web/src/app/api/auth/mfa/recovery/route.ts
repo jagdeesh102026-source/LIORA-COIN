@@ -91,8 +91,8 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // Execute atomic recovery code verification and session invalidation inside transaction
-    const recoveryResult = await prisma.$transaction(async (tx) => {
+    // Execute atomic recovery code verification, session invalidation, and MFA reset inside transaction
+    await prisma.$transaction(async (tx) => {
       // Validate and consume recovery code
       const recCheck = await verifyAndConsumeRecoveryCode(user.id, recoveryCode, tx);
       if (!recCheck.valid) {
@@ -112,51 +112,64 @@ export async function POST(req: NextRequest) {
         },
       });
 
-      return { valid: true };
+      // Clear existing MFA configuration so administrator must re-enroll their new authenticator device
+      await tx.user.update({
+        where: { id: user.id },
+        data: {
+          isMfaEnabled: false,
+          mfaSecret: null,
+          pendingMfaSecret: null,
+          pendingMfaExpiresAt: null,
+          pendingMfaSessionId: null,
+        },
+      });
     });
 
     await resetAccountAndIpRateLimit(clientIp, cleanUsername);
 
-    // Issue a fresh elevated MFA-verified session (12h TTL)
-    const freshSession = await serverDb.createSession(
+    // Issue a short-lived dedicated enrollment session (10m TTL).
+    // Recovery codes NEVER directly grant unrestricted administrator access.
+    const enrollmentDurationSeconds = 600; // 10 minutes max
+    const enrollmentSession = await serverDb.createSession(
       user.id,
-      12,
+      enrollmentDurationSeconds / 3600,
       clientIp,
       {
-        sessionType: 'ADMIN_MFA_VERIFIED',
-        isMfaVerified: true,
+        sessionType: 'ADMIN_ENROLLMENT',
+        isMfaVerified: false,
       }
     );
 
     await serverDb.createAuditLog({
       actorId: user.id,
-      action: 'ADMIN_MFA_RECOVERY_SUCCESSFUL',
+      action: 'ADMIN_MFA_RECOVERY_SUCCESSFUL_ENROLLMENT_REQUIRED',
       entity: 'User',
       entityId: user.id,
       severity: 'WARNING',
       metadata: {
         username: user.username,
         ip: clientIp,
-        rotatedSessionId: freshSession.id,
+        enrollmentSessionId: enrollmentSession.id,
       },
     });
 
     const response = NextResponse.json({
       success: true,
-      message: 'Emergency recovery code accepted. Multi-factor session established.',
+      mfaEnrollmentRequired: true,
+      message: 'Emergency recovery code accepted. Please enroll a new authenticator device within 10 minutes to restore administrator access.',
       user: {
         id: user.id,
         username: user.username,
         role: user.role,
       },
       session: {
-        expiresAt: freshSession.expiresAt,
+        expiresAt: enrollmentSession.expiresAt,
       },
     });
 
-    const cookieOptions = getSessionCookieOptions(12 * 3600);
-    response.cookies.set(SESSION_COOKIE_NAME, freshSession.sessionIdentifier, cookieOptions);
-    response.cookies.set(LEGACY_SESSION_COOKIE_NAME, freshSession.sessionIdentifier, cookieOptions);
+    const cookieOptions = getSessionCookieOptions(enrollmentDurationSeconds);
+    response.cookies.set(SESSION_COOKIE_NAME, enrollmentSession.sessionIdentifier, cookieOptions);
+    response.cookies.set(LEGACY_SESSION_COOKIE_NAME, enrollmentSession.sessionIdentifier, cookieOptions);
 
     return response;
   } catch (err: any) {

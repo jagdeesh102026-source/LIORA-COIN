@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useWeb3Wallet, EIP6963ProviderDetail } from '../hooks/useWeb3Wallet';
 import { isTestnetSandboxEnabled } from '../config/tokenConfig';
 import { 
@@ -14,7 +15,9 @@ import {
   Globe, 
   ExternalLink,
   ChevronRight,
-  Info
+  Info,
+  QrCode,
+  RefreshCw
 } from 'lucide-react';
 
 interface WalletModalProps {
@@ -32,7 +35,10 @@ export const WalletModal: React.FC<WalletModalProps> = ({ isOpen, onClose }) => 
     isWrongNetwork,
     activeWalletInfo,
     discoveredProviders,
+    isWalletConnectConfigured,
+    isWalletConnectModalOpen,
     connect,
+    connectWalletConnect,
     disconnect,
     switchToBscTestnet,
     switchToBscMainnet,
@@ -43,10 +49,20 @@ export const WalletModal: React.FC<WalletModalProps> = ({ isOpen, onClose }) => 
 
   const [copied, setCopied] = useState(false);
   const [showMobileGuide, setShowMobileGuide] = useState(false);
+  const [mounted, setMounted] = useState(false);
+  const triggerElementRef = React.useRef<HTMLElement | null>(null);
 
-  // Disable background scrolling when modal is open and handle Escape key
+  React.useEffect(() => {
+    setMounted(true);
+  }, []);
+
+  // Focus management and background scroll lock handling
   React.useEffect(() => {
     if (!isOpen) return;
+
+    // Save previous active element to restore focus on close
+    triggerElementRef.current = document.activeElement as HTMLElement | null;
+
     const originalOverflow = document.body.style.overflow;
     const originalPaddingRight = document.body.style.paddingRight;
     const scrollBarWidth = window.innerWidth - document.documentElement.clientWidth;
@@ -68,13 +84,25 @@ export const WalletModal: React.FC<WalletModalProps> = ({ isOpen, onClose }) => 
       document.body.style.overflow = originalOverflow;
       document.body.style.paddingRight = originalPaddingRight;
       window.removeEventListener('keydown', handleKeyDown);
+      // Restore focus to triggering element
+      if (triggerElementRef.current) {
+        triggerElementRef.current.focus?.();
+        triggerElementRef.current = null;
+      }
     };
   }, [isOpen, onClose, clearError]);
 
-  if (!isOpen) return null;
+  if (!isOpen || !mounted || isWalletConnectModalOpen) return null;
 
   const handleConnectProvider = async (providerDetail?: EIP6963ProviderDetail) => {
     const success = await connect(providerDetail);
+    if (success) {
+      onClose();
+    }
+  };
+
+  const handleConnectWalletConnect = async () => {
+    const success = await connectWalletConnect();
     if (success) {
       onClose();
     }
@@ -97,16 +125,16 @@ export const WalletModal: React.FC<WalletModalProps> = ({ isOpen, onClose }) => 
     return `${addr.slice(0, 6)}...${addr.slice(-4)}`;
   };
 
-  const walletConnectProjectId = process.env.NEXT_PUBLIC_WALLETCONNECT_PROJECT_ID;
+  const bscScanBase = chainId === 97 ? 'https://testnet.bscscan.com' : 'https://bscscan.com';
 
-  return (
+  return createPortal(
     <div 
       className="fixed inset-0 z-50 flex items-center justify-center p-2.5 sm:p-4 bg-black/80 backdrop-blur-md animate-fadeIn"
       onClick={handleClose}
       role="presentation"
     >
       <div 
-        className="relative w-full max-w-[480px] p-4 sm:p-6 glass-panel-elevated border border-[var(--border-accent)] shadow-2xl rounded-2xl max-h-[calc(100dvh-1.5rem)] sm:max-h-[88dvh] flex flex-col my-auto overflow-hidden"
+        className="wallet-modal-card p-4 sm:p-6 my-auto"
         role="dialog"
         aria-modal="true"
         aria-labelledby="modal-title"
@@ -128,9 +156,11 @@ export const WalletModal: React.FC<WalletModalProps> = ({ isOpen, onClose }) => 
             </div>
           </div>
           <button
+            type="button"
             onClick={handleClose}
-            className="p-1.5 sm:p-2 rounded-lg text-secondary hover:text-white hover:bg-[var(--border-subtle)] transition-colors shrink-0 flex items-center justify-center"
-            aria-label="Close modal"
+            className="btn-secondary p-2 rounded-xl shrink-0 cursor-pointer text-white"
+            aria-label="Close modal window"
+            title="Close (Esc)"
           >
             <X className="w-5 h-5" />
           </button>
@@ -235,13 +265,36 @@ export const WalletModal: React.FC<WalletModalProps> = ({ isOpen, onClose }) => 
                 </div>
               )}
 
-              {/* Disconnect Action */}
+              {/* Explorer & Reconnect / Disconnect Actions */}
+              <div className="flex items-center justify-between gap-2">
+                <a
+                  href={`${bscScanBase}/address/${address}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="flex-1 flex items-center justify-center gap-1.5 p-2.5 rounded-xl border border-[var(--border-prominent)] bg-[var(--bg-elevated)] hover:border-[var(--brand-accent)] text-xs font-semibold text-secondary hover:text-white transition-all"
+                >
+                  <ExternalLink className="w-3.5 h-3.5 text-[var(--brand-accent)]" />
+                  <span>View on BscScan</span>
+                </a>
+                <button
+                  type="button"
+                  onClick={() => {
+                    disconnect();
+                  }}
+                  className="flex-1 flex items-center justify-center gap-1.5 p-2.5 rounded-xl border border-[var(--border-prominent)] bg-[var(--bg-elevated)] hover:border-[var(--brand-accent)] text-xs font-semibold text-secondary hover:text-white transition-all cursor-pointer"
+                >
+                  <RefreshCw className="w-3.5 h-3.5 text-[var(--brand-accent)]" />
+                  <span>Switch Wallet</span>
+                </button>
+              </div>
+
               <button
+                type="button"
                 onClick={() => {
                   disconnect();
                   onClose();
                 }}
-                className="w-full flex items-center justify-center gap-2 p-3 rounded-xl border border-red-500/30 bg-red-950/20 hover:bg-red-950/40 text-red-300 hover:text-red-200 text-xs font-semibold transition-all"
+                className="w-full flex items-center justify-center gap-2 p-3 rounded-xl border border-red-500/30 bg-red-950/20 hover:bg-red-950/40 text-red-300 hover:text-red-200 text-xs font-semibold transition-all cursor-pointer"
               >
                 <LogOut className="w-4 h-4" />
                 <span>Disconnect Wallet</span>
@@ -289,6 +342,38 @@ export const WalletModal: React.FC<WalletModalProps> = ({ isOpen, onClose }) => 
                       <ChevronRight className="w-4 h-4 text-muted group-hover:text-white transition-colors shrink-0" />
                     </button>
                   ))}
+                </div>
+              )}
+
+              {/* WalletConnect v2 / Reown QR & Mobile Deep Links */}
+              {isWalletConnectConfigured && (
+                <div className="space-y-2">
+                  <div className="text-[11px] font-semibold text-muted uppercase tracking-wider px-1">
+                    QR Pairing &amp; Mobile Wallets
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleConnectWalletConnect}
+                    disabled={isConnecting}
+                    className="w-full flex items-center justify-between p-3 sm:p-3.5 rounded-xl border border-[var(--border-accent)] bg-blue-950/30 hover:bg-blue-900/40 transition-all group cursor-pointer gap-2"
+                  >
+                    <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 flex-1">
+                      <div className="w-8 h-8 rounded-lg bg-blue-500/20 border border-blue-400/30 flex items-center justify-center text-[var(--brand-accent)] shrink-0">
+                        <QrCode className="w-4 h-4" />
+                      </div>
+                      <div className="text-left min-w-0 flex-1">
+                        <div className="text-sm font-semibold text-white group-hover:text-[var(--brand-accent)] transition-colors truncate">
+                          WalletConnect (QR &amp; Mobile)
+                        </div>
+                        <div className="text-[11px] sm:text-xs text-secondary truncate">
+                          Scan QR or open MetaMask, Trust Wallet, Binance
+                        </div>
+                      </div>
+                    </div>
+                    <span className="text-xs text-[var(--brand-accent)] font-medium shrink-0 ml-1">
+                      {isConnecting ? 'Pairing...' : 'Pair'}
+                    </span>
+                  </button>
                 </div>
               )}
 
@@ -354,13 +439,13 @@ export const WalletModal: React.FC<WalletModalProps> = ({ isOpen, onClose }) => 
                         <span>WalletConnect v2 Relay Status</span>
                       </div>
                       <p className="leading-relaxed">
-                        {walletConnectProjectId ? (
+                        {isWalletConnectConfigured ? (
                           <span className="text-emerald-400">
-                            ✓ WalletConnect Project ID is configured in the environment.
+                            ✓ WalletConnect v2 QR pairing and mobile wallet deep linking are active for BNB Smart Chain.
                           </span>
                         ) : (
                           <span className="text-muted">
-                            External WalletConnect v2 QR pairing requires <code className="text-white">NEXT_PUBLIC_WALLETCONNECT_PROJECT_ID</code>. For seamless mobile interaction today, use your wallet app&apos;s built-in Web3 browser.
+                            External QR pairing is temporarily unavailable. For seamless mobile interaction, open this site inside your wallet app&apos;s built-in Web3 browser.
                           </span>
                         )}
                       </p>
@@ -387,7 +472,22 @@ export const WalletModal: React.FC<WalletModalProps> = ({ isOpen, onClose }) => 
             </div>
           </div>
         </div>
+
+        {/* Modal Footer with Explicit Cancel / Close Button */}
+        <div className="pt-3 sm:pt-4 border-t border-[var(--border-subtle)] shrink-0 flex items-center justify-between gap-2">
+          <span className="text-[11px] text-muted">
+            Press <kbd className="px-1.5 py-0.5 rounded bg-slate-800 border border-slate-700 text-white font-mono text-[10px]">Esc</kbd> or click outside to dismiss
+          </span>
+          <button
+            type="button"
+            onClick={handleClose}
+            className="btn-secondary px-4 py-2 rounded-xl text-xs font-semibold cursor-pointer shadow-sm"
+          >
+            Cancel / Close
+          </button>
+        </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 };

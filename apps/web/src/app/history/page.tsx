@@ -111,7 +111,7 @@ export default function HistoryPage() {
               {filtered.length === 0 ? (
                 <tr>
                   <td colSpan={7} className="py-12 text-center text-secondary text-xs">
-                    No transactions found. Go to the Exchange page to perform your first swap!
+                    No on-chain swap transactions recorded yet. Open-market DEX trading is currently staged.
                   </td>
                 </tr>
               ) : (

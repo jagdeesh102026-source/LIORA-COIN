@@ -14,7 +14,8 @@ import {
   User,
   ArrowUpRight,
   Lock,
-  X
+  X,
+  Download
 } from 'lucide-react';
 
 interface ManualPayment {
@@ -44,8 +45,26 @@ interface CustodialAllocation {
   manualPayment?: ManualPayment | null;
 }
 
+interface SellRequestRecord {
+  sellRequestId: string;
+  username: string;
+  email: string | null;
+  amountTokens: number;
+  amountTokensFormatted: string;
+  indicativePayoutINR: string;
+  actualPayoutINR: string | null;
+  bankAccountDetails: string;
+  maskedBankDetails: string;
+  status: string;
+  payoutReference: string | null;
+  createdAt: string;
+  completedAt: string | null;
+}
+
 export function AdminCustodyTab() {
+  const [activeSubTab, setActiveSubTab] = useState<'PURCHASES' | 'SELL_REQUESTS'>('PURCHASES');
   const [allocations, setAllocations] = useState<CustodialAllocation[]>([]);
+  const [sellRequests, setSellRequests] = useState<SellRequestRecord[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
@@ -63,18 +82,32 @@ export function AdminCustodyTab() {
   const [adminNotes, setAdminNotes] = useState('');
   const [isProcessing, setIsProcessing] = useState(false);
 
-  const fetchAllocations = useCallback(async () => {
+  const fetchAllocationsAndSells = useCallback(async () => {
     setIsLoading(true);
     setError(null);
     try {
-      const res = await fetch('/api/custody/allocations?all=true', {
-        credentials: 'include',
-      });
-      const data = await res.json();
-      if (res.ok && data.success) {
-        setAllocations(data.custodialAllocations || []);
+      const [allocRes, sellRes] = await Promise.all([
+        fetch('/api/custody/allocations?all=true', { credentials: 'include' }),
+        fetch('/api/custody/sell-request?all=true', { credentials: 'include' }),
+      ]);
+
+      if (allocRes.status === 401 || allocRes.status === 403 || sellRes.status === 401 || sellRes.status === 403) {
+        setError('Administrator session expired or MFA verification required. Please sign in again.');
+        setAllocations([]);
+        setSellRequests([]);
+        return;
+      }
+
+      const allocData = await allocRes.json();
+      if (allocRes.ok && allocData.success) {
+        setAllocations(allocData.custodialAllocations || []);
       } else {
-        setError(data.message || data.error || 'Failed to fetch custodial allocations');
+        setError(allocData.message || allocData.error || 'Failed to fetch custodial allocations');
+      }
+
+      const sellData = await sellRes.json();
+      if (sellRes.ok && sellData.success) {
+        setSellRequests(sellData.sellRequests || []);
       }
     } catch (err: any) {
       setError(`Network error: ${err.message}`);
@@ -84,8 +117,8 @@ export function AdminCustodyTab() {
   }, []);
 
   useEffect(() => {
-    fetchAllocations();
-  }, [fetchAllocations]);
+    fetchAllocationsAndSells();
+  }, [fetchAllocationsAndSells]);
 
   const handleActionSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -118,7 +151,7 @@ export function AdminCustodyTab() {
         );
         setActionTarget(null);
         setAdminNotes('');
-        fetchAllocations();
+        fetchAllocationsAndSells();
       } else {
         setError(data.message || data.error || 'Verification failed');
       }
@@ -154,6 +187,34 @@ export function AdminCustodyTab() {
   const activeCount = allocations.filter((a) => a.status === 'ACTIVE_CUSTODIAL_ALLOCATION').length;
   const rejectedCount = allocations.filter((a) => a.status === 'REJECTED').length;
 
+  const handleExportAllocationsCsv = () => {
+    const csvCell = (val: unknown) => {
+      const s = String(val ?? '');
+      const safe = /^[=+\-@\t\r]/.test(s) ? `'${s}` : s;
+      return `"${safe.replace(/"/g, '""')}"`;
+    };
+    const headers = ['Allocation ID', 'Investor Name', 'Investor Address', 'Plan', 'Amount Paid INR', 'LIORA Allocated', 'Status', 'Payment Reference', 'Created At (UTC)'];
+    const rows = filteredAllocations.map((a) => [
+      csvCell(a.allocationId),
+      csvCell(a.investorName),
+      csvCell(a.investorAddress),
+      csvCell(a.displayName || a.planId),
+      csvCell(a.principalINR),
+      csvCell(a.allocatedTokensFormatted),
+      csvCell(a.status),
+      csvCell(a.manualPayment?.paymentReference || ''),
+      csvCell(new Date(a.createdAt).toISOString()),
+    ].join(','));
+    const csv = [headers.map(csvCell).join(','), ...rows].join('\r\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'liora-custodial-allocations-readonly.csv';
+    link.click();
+    URL.revokeObjectURL(url);
+  };
+
   return (
     <div className="space-y-6">
       {/* Header & Controls */}
@@ -161,10 +222,10 @@ export function AdminCustodyTab() {
         <div>
           <div className="flex items-center gap-2">
             <CreditCard className="w-5 h-5 text-amber-400" />
-            <h2 className="text-xl font-extrabold text-white">Custodial Allocations &amp; UTR Payment Verification</h2>
+            <h2 className="text-xl font-extrabold text-white">Custodial Allocations &amp; Payment Oversight</h2>
           </div>
           <p className="text-xs text-secondary mt-1">
-            Review manual bank transfers (IMPS/NEFT/RTGS) and verify UTR payment references to approve custodial token allocations.
+            Authoritative oversight of custodial token allocations, bank payment records, and investor sell/redemption requests.
           </p>
 
           <div className="flex flex-wrap items-center gap-2 mt-3">
@@ -182,13 +243,64 @@ export function AdminCustodyTab() {
           </div>
         </div>
 
+        <div className="flex flex-wrap items-center gap-2 self-start md:self-auto">
+          <button
+            type="button"
+            onClick={handleExportAllocationsCsv}
+            disabled={filteredAllocations.length === 0}
+            className="px-4 py-2 rounded-xl bg-[var(--bg-primary)] border border-[var(--border-subtle)] text-xs font-bold text-emerald-300 hover:border-emerald-400 disabled:opacity-40 flex items-center gap-2 cursor-pointer transition-colors"
+            title="Export filtered non-sensitive custodial allocations as CSV"
+          >
+            <Download className="w-3.5 h-3.5" />
+            <span>Export CSV</span>
+          </button>
+          <button
+            onClick={fetchAllocationsAndSells}
+            disabled={isLoading}
+            className="px-4 py-2 rounded-xl bg-[var(--bg-primary)] border border-[var(--border-subtle)] text-xs font-bold text-white hover:border-[var(--brand-accent)] flex items-center gap-2 cursor-pointer transition-colors"
+          >
+            <RefreshCcw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
+            <span>Refresh Records</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Read-Only Mode Banner */}
+      <div className="p-3.5 rounded-2xl bg-slate-900/80 border border-slate-700/60 text-xs text-slate-300 flex items-center justify-between gap-3">
+        <div className="flex items-center gap-2">
+          <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0" />
+          <span>
+            <strong>Read-Only Administrator Access:</strong> Custodial allocation records and investor redemption requests are accessible for audit. Payment approvals and payouts remain locked in pre-activation mode.
+          </span>
+        </div>
+        <span className="px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-300 border border-amber-500/30 text-[10px] font-bold shrink-0">
+          Financial Inactive
+        </span>
+      </div>
+
+      {/* Sub-Tab Navigation */}
+      <div className="flex items-center gap-2 border-b border-[var(--border-subtle)] pb-2">
         <button
-          onClick={fetchAllocations}
-          disabled={isLoading}
-          className="px-4 py-2 rounded-xl bg-[var(--bg-primary)] border border-[var(--border-subtle)] text-xs font-bold text-white hover:border-[var(--brand-accent)] flex items-center gap-2 self-start md:self-auto cursor-pointer transition-colors"
+          type="button"
+          onClick={() => setActiveSubTab('PURCHASES')}
+          className={`px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+            activeSubTab === 'PURCHASES'
+              ? 'bg-amber-400 text-black shadow-md'
+              : 'text-secondary hover:text-white bg-[var(--bg-elevated)]'
+          }`}
         >
-          <RefreshCcw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
-          <span>Refresh Records</span>
+          💳 Custodial Allocations &amp; Purchases ({allocations.length})
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveSubTab('SELL_REQUESTS')}
+          className={`px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+            activeSubTab === 'SELL_REQUESTS'
+              ? 'bg-amber-400 text-black shadow-md'
+              : 'text-secondary hover:text-white bg-[var(--bg-elevated)]'
+          }`}
+        >
+          📤 Investor Sell / Redemption Requests ({sellRequests.length})
         </button>
       </div>
 
@@ -266,6 +378,7 @@ export function AdminCustodyTab() {
       </div>
 
       {/* Allocations Table */}
+      {activeSubTab === 'PURCHASES' && (
       <div className="rounded-3xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] overflow-hidden shadow-xl">
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse text-xs">
@@ -353,33 +466,12 @@ export function AdminCustodyTab() {
                         <div className="flex items-center justify-end gap-1.5">
                           <button
                             type="button"
-                            onClick={() =>
-                              setActionTarget({
-                                id: alloc.allocationId,
-                                action: 'APPROVE',
-                                investorName: alloc.investorName,
-                                tokens: alloc.allocatedTokensFormatted,
-                                amount: alloc.principalINR,
-                              })
-                            }
-                            className="px-2.5 py-1 rounded-lg bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 hover:bg-emerald-500/30 font-bold text-[11px] cursor-pointer transition-colors"
+                            disabled
+                            className="px-2.5 py-1 rounded-lg bg-slate-800/60 text-slate-500 border border-slate-700/50 font-medium text-[11px] cursor-not-allowed opacity-60 flex items-center gap-1"
+                            title="Payment verification is disabled in read-only mode"
                           >
-                            Verify &amp; Approve
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setActionTarget({
-                                id: alloc.allocationId,
-                                action: 'REJECT',
-                                investorName: alloc.investorName,
-                                tokens: alloc.allocatedTokensFormatted,
-                                amount: alloc.principalINR,
-                              })
-                            }
-                            className="px-2.5 py-1 rounded-lg bg-rose-500/20 text-rose-300 border border-rose-500/40 hover:bg-rose-500/30 font-bold text-[11px] cursor-pointer transition-colors"
-                          >
-                            Reject
+                            <Lock className="w-3 h-3 text-slate-500" />
+                            <span>Approval Locked</span>
                           </button>
                         </div>
                       ) : (
@@ -393,6 +485,84 @@ export function AdminCustodyTab() {
           </table>
         </div>
       </div>
+      )}
+
+      {/* Sell / Redemption Requests Table */}
+      {activeSubTab === 'SELL_REQUESTS' && (
+        <div className="rounded-3xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] overflow-hidden shadow-xl">
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse text-xs">
+              <thead>
+                <tr className="border-b border-[var(--border-subtle)] bg-[var(--bg-primary)]/50 text-secondary uppercase font-semibold text-[10px] tracking-wider">
+                  <th className="py-3 px-4">Request ID</th>
+                  <th className="py-3 px-4">Investor</th>
+                  <th className="py-3 px-4">Tokens (LIORA)</th>
+                  <th className="py-3 px-4">Indicative Payout (INR)</th>
+                  <th className="py-3 px-4">Bank Account Details</th>
+                  <th className="py-3 px-4">Status</th>
+                  <th className="py-3 px-4 text-right">Payout Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[var(--border-subtle)]">
+                {sellRequests.length === 0 ? (
+                  <tr>
+                    <td colSpan={7} className="py-8 text-center text-secondary">
+                      {isLoading ? 'Loading sell requests...' : 'No sell requests recorded.'}
+                    </td>
+                  </tr>
+                ) : (
+                  sellRequests.map((sr) => (
+                    <tr key={sr.sellRequestId} className="hover:bg-white/[0.02] transition-colors">
+                      <td className="py-3.5 px-4 font-mono font-bold text-white">
+                        {sr.sellRequestId}
+                        <div className="text-[10px] font-normal text-secondary">
+                          {new Date(sr.createdAt).toLocaleDateString()}
+                        </div>
+                      </td>
+                      <td className="py-3.5 px-4">
+                        <div className="font-semibold text-white">{sr.username}</div>
+                        <div className="text-[10px] text-secondary truncate max-w-[140px]">{sr.email || 'No email'}</div>
+                      </td>
+                      <td className="py-3.5 px-4 font-mono font-bold text-amber-400">
+                        {sr.amountTokensFormatted} LIORA
+                      </td>
+                      <td className="py-3.5 px-4 font-mono text-white" suppressHydrationWarning>
+                        ₹{Number(sr.indicativePayoutINR).toLocaleString()}
+                        {sr.actualPayoutINR && (
+                          <div className="text-[10px] text-emerald-400">Actual: ₹{Number(sr.actualPayoutINR).toLocaleString()}</div>
+                        )}
+                      </td>
+                      <td className="py-3.5 px-4 font-mono text-[11px] text-slate-300">
+                        <div className="truncate max-w-[180px]" title={sr.bankAccountDetails}>
+                          {sr.maskedBankDetails || sr.bankAccountDetails}
+                        </div>
+                        {sr.payoutReference && (
+                          <div className="text-[10px] text-emerald-400">UTR: {sr.payoutReference}</div>
+                        )}
+                      </td>
+                      <td className="py-3.5 px-4">
+                        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-bold bg-slate-500/10 text-slate-300 border border-slate-500/30">
+                          {sr.status}
+                        </span>
+                      </td>
+                      <td className="py-3.5 px-4 text-right">
+                        <button
+                          disabled
+                          className="px-2.5 py-1 rounded-lg bg-slate-800/60 text-slate-500 border border-slate-700/50 font-medium text-[11px] cursor-not-allowed opacity-60 flex items-center gap-1 ml-auto"
+                          title="Payout processing is disabled in read-only mode"
+                        >
+                          <Lock className="w-3 h-3 text-slate-500" />
+                          <span>Payout Locked</span>
+                        </button>
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
 
       {/* Review & Action Confirmation Modal */}
       {actionTarget && (

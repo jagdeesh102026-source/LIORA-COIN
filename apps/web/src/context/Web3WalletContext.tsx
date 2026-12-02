@@ -60,10 +60,13 @@ export interface Web3WalletState {
   activeWalletInfo: EIP6963ProviderInfo | null;
   activeProvider: EIP1193Provider | null;
   discoveredProviders: EIP6963ProviderDetail[];
+  isWalletConnectConfigured: boolean;
+  isWalletConnectModalOpen: boolean;
   activeNetworkId?: NetworkId | null;
   chainConfig?: BlockchainConfig | null;
   chainAdapter?: ChainAdapter;
   connect: (providerDetail?: EIP6963ProviderDetail | unknown) => Promise<boolean>;
+  connectWalletConnect: () => Promise<boolean>;
   disconnect: () => void;
   switchToBscTestnet: () => Promise<boolean>;
   switchToBscMainnet: () => Promise<boolean>;
@@ -110,7 +113,13 @@ export const Web3WalletProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   const [chainId, setChainId] = useState<number | null>(null);
   const [balance, setBalance] = useState<string | null>(null);
   const [isConnecting, setIsConnecting] = useState(false);
+  const [isWalletConnectModalOpen, setIsWalletConnectModalOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const wcProjectId = (process.env.NEXT_PUBLIC_WALLETCONNECT_PROJECT_ID || '').trim();
+  const isWalletConnectConfigured = Boolean(
+    wcProjectId && wcProjectId !== 'YOUR_WALLETCONNECT_PROJECT_ID'
+  );
 
   // Client hydration guard to prevent SSR mismatches
   useEffect(() => {
@@ -119,6 +128,8 @@ export const Web3WalletProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
   const activeProviderRef = useRef<EIP1193Provider | null>(null);
   activeProviderRef.current = activeProvider;
+  const wcProviderRef = useRef<any>(null);
+  const wcConnectingRef = useRef<boolean>(false);
 
   const isBscTestnet = chainId === BSC_TESTNET_CHAIN_ID;
   const isBscMainnet = chainId === BSC_MAINNET_CHAIN_ID;
@@ -264,7 +275,48 @@ export const Web3WalletProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     };
   }, [activeProvider, address, fetchBalance]);
 
-  // Check for already connected injected provider on mount (silent check with preference preservation)
+  const initWalletConnectProvider = useCallback(async () => {
+    if (!isWalletConnectConfigured || typeof window === 'undefined') {
+      return null;
+    }
+    if (wcProviderRef.current) {
+      return wcProviderRef.current;
+    }
+
+    const { EthereumProvider } = await import('@walletconnect/ethereum-provider');
+    const provider = await EthereumProvider.init({
+      projectId: wcProjectId,
+      optionalChains: [BSC_MAINNET_CHAIN_ID, BSC_TESTNET_CHAIN_ID],
+      rpcMap: {
+        [BSC_MAINNET_CHAIN_ID]: 'https://bsc-dataseed.binance.org/',
+        [BSC_TESTNET_CHAIN_ID]: 'https://data-seed-prebsc-1-s1.bnbchain.org:8545',
+      },
+      methods: [
+        'eth_accounts',
+        'eth_chainId',
+        'eth_getBalance',
+        'wallet_switchEthereumChain',
+        'wallet_addEthereumChain',
+        'personal_sign',
+      ],
+      events: ['accountsChanged', 'chainChanged', 'disconnect'],
+      showQrModal: true,
+      qrModalOptions: {
+        themeMode: 'dark',
+      },
+      metadata: {
+        name: 'LIORA COIN',
+        description: 'LIORA COIN — BNB Smart Chain (BEP-20) Ecosystem',
+        url: window.location.origin,
+        icons: [`${window.location.origin}/assets/liora-logo-128.png`],
+      },
+    });
+
+    wcProviderRef.current = provider;
+    return provider;
+  }, [isWalletConnectConfigured, wcProjectId]);
+
+  // Check for already connected injected or WalletConnect provider on mount (silent check)
   useEffect(() => {
     if (!isClientReady || typeof window === 'undefined') return;
 
@@ -272,6 +324,32 @@ export const Web3WalletProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
     const checkExistingConnection = async () => {
       const preference = getPersistedWalletPreference();
+
+      // Silent WalletConnect v2 session restoration across reloads & mobile app switches
+      if (preference?.rdns === 'walletconnect' && isWalletConnectConfigured) {
+        try {
+          const wcProvider = await initWalletConnectProvider();
+          if (!isMounted || !wcProvider) return;
+          if (wcProvider.session && wcProvider.accounts && wcProvider.accounts.length > 0) {
+            const targetAccount = wcProvider.accounts[0];
+            const wcInfo: EIP6963ProviderInfo = {
+              uuid: 'walletconnect-v2',
+              name: 'WalletConnect',
+              icon: '',
+              rdns: 'walletconnect',
+            };
+            setActiveProvider(wcProvider as unknown as EIP1193Provider);
+            setActiveWalletInfo(wcInfo);
+            setAddress(targetAccount);
+            setChainId(wcProvider.chainId || BSC_MAINNET_CHAIN_ID);
+            await fetchBalance(wcProvider as unknown as EIP1193Provider, targetAccount);
+            return;
+          }
+        } catch (wcRestoreErr) {
+          console.warn('Silent WalletConnect session check failed:', wcRestoreErr);
+        }
+      }
+
       const winEthereum = typeof window !== 'undefined' ? (window as any).ethereum : undefined;
 
       // Find matching EVM provider using EIP-6963 and preference
@@ -338,7 +416,7 @@ export const Web3WalletProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     return () => {
       isMounted = false;
     };
-  }, [isClientReady, discoveredProviders, fetchBalance]);
+  }, [isClientReady, discoveredProviders, fetchBalance, isWalletConnectConfigured, initWalletConnectProvider]);
 
   // Connect handler
   const connect = async (providerDetail?: EIP6963ProviderDetail | unknown): Promise<boolean> => {
@@ -432,8 +510,107 @@ export const Web3WalletProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     }
   };
 
+  // WalletConnect / Reown QR & Mobile Deep-Link Connect handler
+  const connectWalletConnect = async (): Promise<boolean> => {
+    if (wcConnectingRef.current || isConnecting) {
+      return false;
+    }
+    if (!isWalletConnectConfigured) {
+      setError('WalletConnect pairing is currently unavailable. Please use a browser extension or in-app mobile wallet browser.');
+      return false;
+    }
+
+    wcConnectingRef.current = true;
+    setIsConnecting(true);
+    setIsWalletConnectModalOpen(true);
+    setError(null);
+
+    try {
+      const wcProvider = await initWalletConnectProvider();
+      if (!wcProvider) {
+        throw new Error('Unable to initialize WalletConnect provider.');
+      }
+
+      if (!wcProvider.session || !wcProvider.accounts || wcProvider.accounts.length === 0) {
+        await wcProvider.connect();
+      }
+
+      const accounts: string[] =
+        wcProvider.accounts && wcProvider.accounts.length > 0
+          ? wcProvider.accounts
+          : await wcProvider.request({ method: 'eth_accounts' });
+
+      if (!accounts || accounts.length === 0) {
+        throw new Error('No wallet account returned from pairing.');
+      }
+
+      const currentAddress = accounts[0];
+      let currentChainId = Number(wcProvider.chainId) || BSC_MAINNET_CHAIN_ID;
+      try {
+        const chainIdHex = await wcProvider.request({ method: 'eth_chainId' });
+        const parsed = parseInt(String(chainIdHex), 16);
+        if (!Number.isNaN(parsed)) {
+          currentChainId = parsed;
+        }
+      } catch {
+        // Fallback to provider.chainId
+      }
+
+      const wcInfo: EIP6963ProviderInfo = {
+        uuid: 'walletconnect-v2',
+        name: 'WalletConnect',
+        icon: '',
+        rdns: 'walletconnect',
+      };
+
+      setActiveProvider(wcProvider as unknown as EIP1193Provider);
+      setActiveWalletInfo(wcInfo);
+      setChainId(currentChainId);
+      setAddress(currentAddress);
+      await fetchBalance(wcProvider as unknown as EIP1193Provider, currentAddress);
+
+      setPersistedWalletPreference({
+        rdns: 'walletconnect',
+        name: 'WalletConnect',
+        uuid: 'walletconnect-v2',
+        account: currentAddress,
+        connectedAt: Date.now(),
+      });
+
+      setIsWalletConnectModalOpen(false);
+      setIsConnecting(false);
+      wcConnectingRef.current = false;
+      return true;
+    } catch (err: any) {
+      setIsWalletConnectModalOpen(false);
+      setIsConnecting(false);
+      wcConnectingRef.current = false;
+      const msg = String(err?.message || '').toLowerCase();
+      if (
+        err?.code === 4001 ||
+        msg.includes('user rejected') ||
+        msg.includes('cancelled') ||
+        msg.includes('canceled') ||
+        msg.includes('modal closed') ||
+        msg.includes('reset')
+      ) {
+        setError('WalletConnect pairing was cancelled or rejected.');
+      } else if (msg.includes('expired')) {
+        setError('WalletConnect pairing request expired. Please try again to generate a new QR code.');
+      } else {
+        setError(err?.message || 'Failed to pair via WalletConnect. Please try again.');
+      }
+      return false;
+    }
+  };
+
   // Disconnect handler
   const disconnect = () => {
+    const current = activeProviderRef.current as any;
+    if (current && current.isWalletConnect && typeof current.disconnect === 'function') {
+      current.disconnect().catch(() => {});
+    }
+    wcProviderRef.current = null;
     clearPersistedWalletPreference();
     setAddress(null);
     setChainId(null);
@@ -599,10 +776,13 @@ export const Web3WalletProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         activeWalletInfo,
         activeProvider,
         discoveredProviders,
+        isWalletConnectConfigured,
+        isWalletConnectModalOpen,
         activeNetworkId,
         chainConfig,
         chainAdapter,
         connect,
+        connectWalletConnect,
         disconnect,
         switchToBscTestnet,
         switchToBscMainnet,

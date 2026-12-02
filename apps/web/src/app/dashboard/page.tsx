@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useDemoStore } from '../../lib/demo/useDemoStore';
 import { useWeb3Wallet } from '../../hooks/useWeb3Wallet';
+import { WalletModal } from '../../components/WalletModal';
 import {
   Wallet,
   ArrowUpRight,
@@ -32,7 +33,8 @@ import {
   CreditCard,
   X,
   ArrowDownRight,
-  AlertCircle
+  AlertCircle,
+  ExternalLink
 } from 'lucide-react';
 
 interface CustodialPaymentRecord {
@@ -104,8 +106,15 @@ const INVESTMENT_PLANS = [
 export default function DashboardPage() {
   const router = useRouter();
   const { activeUser, logout: storeLogout } = useDemoStore();
-  const { isConnected: isWeb3Connected, address: web3Address } = useWeb3Wallet();
+  const {
+    isConnected: isWeb3Connected,
+    address: web3Address,
+    balance: web3Balance,
+    chainId: web3ChainId,
+    disconnect: web3Disconnect,
+  } = useWeb3Wallet();
 
+  const [showWalletModal, setShowWalletModal] = useState(false);
   const [custodyData, setCustodyData] = useState<CustodyDataResponse | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -159,8 +168,8 @@ export default function DashboardPage() {
       });
 
       if (res.status === 401) {
-        // Not authenticated, redirect to /auth
-        router.push('/auth');
+        // Session missing or expired, redirect cleanly to /auth
+        router.push('/auth?expired=1');
         return;
       }
 
@@ -343,29 +352,93 @@ export default function DashboardPage() {
               </span>
             )}
           </h1>
-          <div className="flex flex-wrap items-center gap-3 text-xs text-secondary">
+          <div className="flex flex-wrap items-center gap-2.5 text-xs text-secondary">
             {isWeb3Connected && web3Address ? (
-              <div className="flex items-center gap-1.5 font-mono text-emerald-300 bg-emerald-950/40 px-2.5 py-1 rounded-lg border border-emerald-500/30">
+              <div className="flex flex-wrap items-center gap-2 bg-emerald-950/40 px-3 py-1.5 rounded-xl border border-emerald-500/30">
                 <span className="w-2 h-2 rounded-full bg-emerald-400" />
-                <span>Web3 Wallet: {`${web3Address.slice(0, 6)}...${web3Address.slice(-4)}`}</span>
-              </div>
-            ) : custodyData?.investorAddress ? (
-              <div className="flex items-center gap-1.5 font-mono text-slate-300 bg-slate-900/60 px-2.5 py-1 rounded-lg border border-slate-700/50" title="Internal custodial account identifier. Do not send cryptocurrency to this internal ID.">
-                <Wallet className="w-3.5 h-3.5 text-blue-400" />
-                <span>Account ID: {`${custodyData.investorAddress.slice(0, 8)}...${custodyData.investorAddress.slice(-6)}`}</span>
+                <span className="font-mono text-emerald-300">
+                  Wallet: {`${web3Address.slice(0, 6)}...${web3Address.slice(-4)}`}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => copyAddress(web3Address)}
+                  className="text-emerald-200 hover:text-white p-0.5 cursor-pointer"
+                  title="Copy wallet address"
+                >
+                  {copiedAddress ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                </button>
+                <a
+                  href={`${web3ChainId === 97 ? 'https://testnet.bscscan.com' : 'https://bscscan.com'}/address/${web3Address}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-emerald-300 hover:text-white inline-flex items-center gap-1"
+                  title="View wallet on BscScan"
+                >
+                  <ExternalLink className="w-3.5 h-3.5" />
+                </a>
+                {web3Balance !== null && (
+                  <span className="text-[11px] font-mono text-white pl-1.5 border-l border-emerald-500/30">
+                    {web3Balance} {web3ChainId === 97 ? 'tBNB' : 'BNB'} (On-Chain)
+                  </span>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setShowWalletModal(true)}
+                  className="text-[11px] text-blue-300 hover:underline pl-1.5 border-l border-emerald-500/30 cursor-pointer"
+                >
+                  Switch
+                </button>
+                <button
+                  type="button"
+                  onClick={web3Disconnect}
+                  className="text-[11px] text-rose-300 hover:underline cursor-pointer"
+                >
+                  Disconnect
+                </button>
               </div>
             ) : (
-              <span>Authenticated Session Active</span>
+              <button
+                type="button"
+                onClick={() => setShowWalletModal(true)}
+                className="flex items-center gap-1.5 font-semibold text-blue-300 bg-blue-950/40 hover:bg-blue-900/40 px-3 py-1.5 rounded-xl border border-blue-500/30 cursor-pointer transition-colors"
+              >
+                <Wallet className="w-3.5 h-3.5" />
+                <span>Connect Web3 Wallet</span>
+              </button>
             )}
-            <span>•</span>
+            {custodyData?.investorAddress && (
+              <div
+                className="flex items-center gap-1.5 font-mono text-slate-300 bg-slate-900/60 px-2.5 py-1.5 rounded-xl border border-slate-700/50"
+                title="Internal custodial ledger identifier (distinct from your on-chain Web3 wallet)"
+              >
+                <ShieldCheck className="w-3.5 h-3.5 text-blue-400" />
+                <span>Custodial ID: {`${custodyData.investorAddress.slice(0, 8)}...${custodyData.investorAddress.slice(-6)}`}</span>
+              </div>
+            )}
             <span className="text-slate-400">BNB Smart Chain (BEP-20)</span>
-            <span>•</span>
-            <span className="text-amber-400 font-semibold">Option A Custody Model</span>
           </div>
         </div>
 
         {/* Quick Actions */}
         <div className="flex flex-wrap items-center gap-3">
+          <Link
+            href="/exchange"
+            className="px-4 py-3 rounded-xl bg-gradient-to-r from-amber-600/30 to-amber-500/20 border border-amber-500/40 hover:bg-amber-500/30 text-amber-300 font-bold text-xs flex items-center gap-2 transition-all hover:scale-[1.02] shadow-sm"
+            title="Open Live Exchange & Market Overview"
+          >
+            <TrendingUp className="w-4 h-4 text-amber-400" />
+            <span>Exchange &amp; Markets</span>
+          </Link>
+
+          <Link
+            href="/swap"
+            className="px-4 py-3 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] hover:border-[var(--brand-accent)] text-secondary hover:text-white font-bold text-xs flex items-center gap-2 transition-all hover:scale-[1.02]"
+            title="Open DEX Swap Terminal"
+          >
+            <Zap className="w-4 h-4 text-[var(--brand-accent)]" />
+            <span>Swap</span>
+          </Link>
+
           <button
             onClick={() => setShowPurchaseModal(true)}
             className="px-5 py-3 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white font-bold text-xs shadow-lg shadow-blue-500/25 flex items-center gap-2 transition-all hover:scale-[1.02]"
@@ -402,6 +475,30 @@ export default function DashboardPage() {
           </button>
         </div>
       </div>
+
+      {/* Loading & Error Feedback */}
+      {isLoading && !custodyData && (
+        <div className="p-6 rounded-2xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] flex items-center justify-center gap-3 text-xs text-secondary">
+          <RefreshCw className="w-4 h-4 animate-spin text-[var(--brand-accent)]" />
+          <span>Loading your custodial portfolio and allocation records...</span>
+        </div>
+      )}
+
+      {errorMsg && (
+        <div className="p-4 rounded-2xl bg-rose-950/30 border border-rose-500/40 text-xs text-rose-200 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <AlertCircle className="w-4 h-4 text-rose-400 shrink-0" />
+            <span>{errorMsg}</span>
+          </div>
+          <button
+            type="button"
+            onClick={fetchCustodyData}
+            className="px-3 py-1.5 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 text-white font-semibold shrink-0 cursor-pointer"
+          >
+            Retry
+          </button>
+        </div>
+      )}
 
       {/* 4 Core Financial Metric Cards (Priority 1 Requirements) */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
@@ -978,6 +1075,7 @@ export default function DashboardPage() {
           </div>
         </div>
       )}
+      <WalletModal isOpen={showWalletModal} onClose={() => setShowWalletModal(false)} />
     </div>
   );
 }
