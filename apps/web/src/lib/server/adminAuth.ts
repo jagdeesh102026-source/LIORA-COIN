@@ -352,6 +352,130 @@ export async function checkAccountAndIpRateLimit(
   };
 }
 
+/**
+ * Atomic Admission Control: Consumes an authentication attempt slot in PostgreSQL BEFORE
+ * credential verification runs. Prevents TOCTOU race conditions under simultaneous requests
+ * across single or multiple Passenger workers. Fails closed if PostgreSQL is unavailable.
+ */
+export async function consumeLoginAttemptAtomically(key: string): Promise<{
+  allowed: boolean;
+  remainingAttempts: number;
+  retryAfterSeconds?: number;
+}> {
+  const cleanKey = key.trim().toLowerCase();
+
+  try {
+    const rows = await prisma.$queryRawUnsafe<
+      Array<{
+        failedAttempts: number;
+        lockedUntil: Date | null;
+        retryAfterSeconds: number | null;
+      }>
+    >(
+      `
+      INSERT INTO "auth_rate_limits" ("key", "failedAttempts", "firstAttemptAt", "lockedUntil", "updatedAt")
+      VALUES ($1, 1, NOW(), NULL, NOW())
+      ON CONFLICT ("key") DO UPDATE
+      SET
+        "firstAttemptAt" = CASE
+          WHEN "auth_rate_limits"."lockedUntil" IS NOT NULL AND "auth_rate_limits"."lockedUntil" <= NOW() THEN NOW()
+          WHEN NOW() - "auth_rate_limits"."firstAttemptAt" > INTERVAL '15 minutes' THEN NOW()
+          ELSE "auth_rate_limits"."firstAttemptAt"
+        END,
+        "failedAttempts" = CASE
+          WHEN "auth_rate_limits"."lockedUntil" IS NOT NULL AND "auth_rate_limits"."lockedUntil" <= NOW() THEN 1
+          WHEN NOW() - "auth_rate_limits"."firstAttemptAt" > INTERVAL '15 minutes' THEN 1
+          ELSE "auth_rate_limits"."failedAttempts" + 1
+        END,
+        "lockedUntil" = CASE
+          WHEN "auth_rate_limits"."lockedUntil" IS NOT NULL AND "auth_rate_limits"."lockedUntil" <= NOW() THEN NULL
+          WHEN NOW() - "auth_rate_limits"."firstAttemptAt" > INTERVAL '15 minutes' THEN NULL
+          WHEN "auth_rate_limits"."lockedUntil" IS NOT NULL AND "auth_rate_limits"."lockedUntil" > NOW() THEN "auth_rate_limits"."lockedUntil"
+          WHEN "auth_rate_limits"."failedAttempts" + 1 >= 5 THEN NOW() + INTERVAL '15 minutes'
+          ELSE NULL
+        END,
+        "updatedAt" = NOW()
+      RETURNING
+        "failedAttempts",
+        "lockedUntil",
+        EXTRACT(EPOCH FROM ("lockedUntil" - NOW()))::double precision AS "retryAfterSeconds"
+      `,
+      cleanKey
+    );
+
+    const row = rows[0];
+    if (!row) {
+      return { allowed: false, remainingAttempts: 0, retryAfterSeconds: 60 };
+    }
+
+    if (row.failedAttempts > MAX_FAILED_ATTEMPTS) {
+      const retryAfterSeconds = Math.max(1, Math.ceil(Number(row.retryAfterSeconds ?? 900)));
+      return {
+        allowed: false,
+        remainingAttempts: 0,
+        retryAfterSeconds,
+      };
+    }
+
+    return {
+      allowed: true,
+      remainingAttempts: Math.max(0, MAX_FAILED_ATTEMPTS - row.failedAttempts),
+    };
+  } catch (err) {
+    const isDbEnforced =
+      process.env.NODE_ENV === 'production' ||
+      process.env.OXENIQ_ENV === 'production' ||
+      process.env.OXENIQ_PERSISTENCE_MODE === 'postgres' ||
+      Boolean(process.env.DATABASE_URL);
+
+    if (isDbEnforced) {
+      console.error(`[RateLimiter] Atomic admission check failed for key "${cleanKey}". Failing closed for security.`);
+      return {
+        allowed: false,
+        remainingAttempts: 0,
+        retryAfterSeconds: 60,
+      };
+    }
+
+    const memStatus = checkLoginRateLimitMemory(cleanKey);
+    if (!memStatus.allowed) {
+      return memStatus;
+    }
+    recordFailedLoginAttemptMemory(cleanKey);
+    return {
+      allowed: true,
+      remainingAttempts: Math.max(0, memStatus.remainingAttempts - 1),
+    };
+  }
+}
+
+export async function consumeAccountAndIpAttempt(
+  ip: string,
+  username: string
+): Promise<{
+  allowed: boolean;
+  remainingAttempts: number;
+  retryAfterSeconds?: number;
+}> {
+  const ipKey = `ip:${ip.toLowerCase()}`;
+  const userKey = `user:${username.trim().toLowerCase()}`;
+
+  const ipStatus = await consumeLoginAttemptAtomically(ipKey);
+  if (!ipStatus.allowed) {
+    return ipStatus;
+  }
+
+  const userStatus = await consumeLoginAttemptAtomically(userKey);
+  if (!userStatus.allowed) {
+    return userStatus;
+  }
+
+  return {
+    allowed: true,
+    remainingAttempts: Math.min(ipStatus.remainingAttempts, userStatus.remainingAttempts),
+  };
+}
+
 export async function recordFailedAccountAndIpAttempt(ip: string, username: string): Promise<void> {
   await Promise.all([
     recordFailedLoginAttempt(`ip:${ip.toLowerCase()}`),
@@ -773,9 +897,9 @@ export async function verifyAdminCredentialsDetailed(
   const cleanSecret = passcodeOrSecret.trim();
   const clientIp = options.clientIp || '127.0.0.1';
 
-  // Rate limit check: Enforces dual limits on BOTH client IP and Account Username
-  // Prevents rotating spoofed X-Forwarded-For headers from bypassing account brute-force protection
-  const rateLimitStatus = await checkAccountAndIpRateLimit(clientIp, cleanUsername);
+  // Atomic admission control: consumes an attempt slot in PostgreSQL BEFORE credential verification
+  // so simultaneous requests cannot bypass the 5-attempt limit via TOCTOU race conditions.
+  const rateLimitStatus = await consumeAccountAndIpAttempt(clientIp, cleanUsername);
 
   if (!rateLimitStatus.allowed) {
     return {
@@ -813,7 +937,6 @@ export async function verifyAdminCredentialsDetailed(
 
   // Reject permanently banned default development passcodes
   if (cleanSecret === 'admin123' || cleanSecret.toLowerCase() === 'oxeniq' || cleanSecret.toLowerCase() === 'oxeniqdemo2026!') {
-    await recordFailedAccountAndIpAttempt(clientIp, cleanUsername);
     return { user: null, error: 'INVALID_CREDENTIALS' };
   }
 
@@ -823,7 +946,6 @@ export async function verifyAdminCredentialsDetailed(
 
   const user = await serverDb.findUserByUsername(cleanUsername);
   if (!user || user.role !== 'ADMIN' || user.accountStatus !== 'ACTIVE') {
-    await recordFailedAccountAndIpAttempt(clientIp, cleanUsername);
     return { user: null, error: 'INVALID_CREDENTIALS' };
   }
 
@@ -855,14 +977,14 @@ export async function verifyAdminCredentialsDetailed(
   // Verify password strictly against individual stored Scrypt password hash
   // Shared password bypasses (ADMIN_SECRET, ADMIN_CONSOLE_PASSWORD) have been permanently removed
   if (!user.passwordHash || !verifyPassword(cleanSecret, user.passwordHash)) {
-    await recordFailedAccountAndIpAttempt(clientIp, cleanUsername);
     return { user: null, error: 'INVALID_CREDENTIALS' };
   }
 
   // Check if admin has already completed MFA enrollment
   if (user.isMfaEnabled && user.mfaSecret) {
-    // If neither OTP nor recovery code is supplied, signal MFA challenge
+    // If neither OTP nor recovery code is supplied, password succeeded — reset password-stage counter and challenge MFA
     if (!options.mfaToken && !options.recoveryCode) {
+      await resetAccountAndIpRateLimit(clientIp, cleanUsername);
       return { user, error: 'MFA_REQUIRED', mfaRequired: true };
     }
 
@@ -873,7 +995,6 @@ export async function verifyAdminCredentialsDetailed(
     if (options.recoveryCode) {
       const recResult = await verifyAndConsumeRecoveryCode(user.id, options.recoveryCode);
       if (!recResult.valid) {
-        await recordFailedAccountAndIpAttempt(clientIp, cleanUsername);
         return { user: null, error: 'INVALID_RECOVERY_CODE' };
       }
 
@@ -914,7 +1035,6 @@ export async function verifyAdminCredentialsDetailed(
       });
 
       if (!totpResult.valid) {
-        await recordFailedAccountAndIpAttempt(clientIp, cleanUsername);
         return { user: null, error: totpResult.error || 'INVALID_MFA_TOKEN' };
       }
 

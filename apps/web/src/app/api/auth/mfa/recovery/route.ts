@@ -20,8 +20,7 @@ import {
   verifyPassword,
   getSessionCookieOptions,
   getSafeClientIp,
-  checkAccountAndIpRateLimit,
-  recordFailedAccountAndIpAttempt,
+  consumeAccountAndIpAttempt,
   resetAccountAndIpRateLimit,
   SESSION_COOKIE_NAME,
   LEGACY_SESSION_COOKIE_NAME,
@@ -61,7 +60,7 @@ export async function POST(req: NextRequest) {
     const cleanUsername = username.trim().toLowerCase();
     const clientIp = getSafeClientIp(req);
 
-    const rateCheck = await checkAccountAndIpRateLimit(clientIp, cleanUsername);
+    const rateCheck = await consumeAccountAndIpAttempt(clientIp, cleanUsername);
     if (!rateCheck.allowed) {
       return NextResponse.json(
         {
@@ -75,7 +74,6 @@ export async function POST(req: NextRequest) {
 
     const user = await serverDb.findUserByUsername(cleanUsername);
     if (!user || user.role !== 'ADMIN' || user.accountStatus !== 'ACTIVE') {
-      await recordFailedAccountAndIpAttempt(clientIp, cleanUsername);
       return NextResponse.json(
         { success: false, error: 'INVALID_CREDENTIALS', message: 'Invalid credentials or access denied.' },
         { status: 401 }
@@ -84,7 +82,6 @@ export async function POST(req: NextRequest) {
 
     // Verify password against individual stored Scrypt password hash
     if (!user.passwordHash || !verifyPassword(password, user.passwordHash)) {
-      await recordFailedAccountAndIpAttempt(clientIp, cleanUsername);
       return NextResponse.json(
         { success: false, error: 'INVALID_CREDENTIALS', message: 'Invalid credentials or access denied.' },
         { status: 401 }
@@ -174,12 +171,6 @@ export async function POST(req: NextRequest) {
     return response;
   } catch (err: any) {
     if (err.message === 'INVALID_RECOVERY_CODE') {
-      try {
-        const body = await req.clone().json().catch(() => null);
-        if (body?.username) {
-          await recordFailedAccountAndIpAttempt(getSafeClientIp(req), body.username.trim().toLowerCase());
-        }
-      } catch { }
       return NextResponse.json(
         {
           success: false,

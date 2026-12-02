@@ -24,7 +24,7 @@ import {
   getSessionCookieOptions,
   getSafeClientIp,
   checkAccountAndIpRateLimit,
-  recordFailedAccountAndIpAttempt,
+  consumeAccountAndIpAttempt,
   resetAccountAndIpRateLimit,
   SESSION_COOKIE_NAME,
   LEGACY_SESSION_COOKIE_NAME,
@@ -162,7 +162,7 @@ export async function POST(req: NextRequest) {
     }
     adminUsername = adminCheck.user.username;
 
-    const rateCheck = await checkAccountAndIpRateLimit(clientIp, adminCheck.user.username);
+    const rateCheck = await consumeAccountAndIpAttempt(clientIp, adminCheck.user.username);
     if (!rateCheck.allowed) {
       return NextResponse.json(
         {
@@ -302,7 +302,6 @@ export async function POST(req: NextRequest) {
 
     return response;
   } catch (err: any) {
-    await recordFailedAccountAndIpAttempt(getSafeClientIp(req), adminUsername);
 
     if (err.message === 'MFA_ALREADY_CONFIGURED') {
       return NextResponse.json(
